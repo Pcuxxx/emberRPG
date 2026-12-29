@@ -154,14 +154,32 @@
     renderPage();
   }
 
+  function setModeMenu(open) {
+    const root = $('#mode-switcher');
+    const trigger = $('#active-mode-trigger');
+    const menu = $('#active-mode-menu');
+    if (!root || !trigger || !menu) return;
+    root.classList.toggle('is-open', open);
+    trigger.setAttribute('aria-expanded', String(open));
+    menu.hidden = !open;
+    if (open) {
+      requestAnimationFrame(() => menu.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true }));
+    }
+  }
+
   function renderTopbar() {
     const titles = {
       chat: state.currentMode === 'dnd' ? 'D&D · Сессии' : 'Roleplay · Сцены', characters: 'Персонажи', campaigns: 'Кампании', lore: 'База знаний',
       prompts: 'Промты', api: 'Подключения API', settings: 'Настройки',
     };
     $('#topbar-title').textContent = titles[state.page] || 'Рабочее пространство';
-    const modeSelect = $('#active-mode');
-    if (modeSelect) modeSelect.value = state.currentMode;
+    const modeLabel = $('#active-mode-label');
+    if (modeLabel) modeLabel.textContent = state.currentMode === 'dnd' ? 'D&D / Dungeon Master' : 'Обычная ролевая игра';
+    $('#active-mode-menu [data-mode-option]').forEach((option) => {
+      const active = option.dataset.modeOption === state.currentMode;
+      option.setAttribute('aria-selected', String(active));
+      option.classList.toggle('active', active);
+    });
     const select = $('#active-provider');
     const providers = state.data?.providers || [];
     select.innerHTML = `<option value="">${providers.length ? 'Выбрать API' : 'Нет подключения'}</option>` + providers
@@ -250,6 +268,15 @@
     $('#inspector').style.display = state.inspectorVisible ? '' : 'none';
     renderInspector();
     bindChatEvents();
+    $('[data-original-toggle]').forEach((button) => button.addEventListener('click', () => {
+      const message = state.messages.find((item) => item.id === button.dataset.originalToggle);
+      const textNode = button.closest('.message')?.querySelector('.message-text');
+      if (!message?.original_content || !textNode) return;
+      const showingOriginal = button.dataset.showOriginal !== 'true';
+      textNode.innerHTML = markdown(showingOriginal ? message.original_content : message.content);
+      button.dataset.showOriginal = String(showingOriginal);
+      button.textContent = showingOriginal ? 'Показать перевод' : 'Показать оригинал';
+    }));
     const stream = $('#message-stream');
     if (stream) stream.scrollTop = stream.scrollHeight;
   }
@@ -261,7 +288,7 @@
     const content = message.content || (message.status === 'streaming' ? '<span class="typing-caret"></span>' : '');
     return `<article class="message ${isUser ? 'user' : 'assistant'}" data-message-id="${esc(message.id)}">
       <div class="message-avatar">${esc(avatar)}</div>
-      <div class="message-body"><div class="message-meta"><strong>${esc(name)}</strong><span>${isUser ? 'Игрок' : (message.status === 'failed' ? 'Ошибка' : 'Сцена')}</span><button class="message-copy" data-copy-id="${esc(message.id)}">Копировать</button></div>
+      <div class="message-body"><div class="message-meta"><strong>${esc(name)}</strong><span>${isUser ? 'Игрок' : (message.status === 'failed' ? 'Ошибка' : 'Сцена')}</span>${!isUser && message.original_content ? `<button class="message-original-toggle" data-original-toggle="${esc(message.id)}">Показать оригинал</button>` : ''}<button class="message-copy" data-copy-id="${esc(message.id)}">Копировать</button></div>
       <div class="message-text">${message.status === 'streaming' && !message.content ? '<span class="typing-caret"></span>' : markdown(content)}</div>
       ${message.role === 'assistant' && (message.total_tokens || message.estimated_input_tokens) ? `<div class="message-usage">${message.total_tokens ? `${Number(message.input_tokens || 0).toLocaleString('ru-RU')} in · ${Number(message.output_tokens || 0).toLocaleString('ru-RU')} out · ${Number(message.total_tokens).toLocaleString('ru-RU')} tokens · API` : `≈${Number(message.estimated_input_tokens || 0).toLocaleString('ru-RU')} in · ≈${Number(message.estimated_output_tokens || 0).toLocaleString('ru-RU')} out · оценка`}</div>` : ''}
       ${message.status === 'failed' ? '<div class="message-status">Генерация не завершилась. Проверь API-профиль и попробуй снова.</div>' : ''}</div>
@@ -388,6 +415,15 @@
             assistantMessage.usage = payload;
           } else if (eventLine.includes('meta')) {
             assistantMessage.model = payload.model || assistantMessage.model;
+          } else if (eventLine.includes('translation_start')) {
+            toast(payload.message || 'Перевожу ответ…');
+          } else if (eventLine.includes('translation_error')) {
+            toast(payload.message || 'Не удалось перевести ответ.', 'error');
+          } else if (eventLine.includes('translation')) {
+            assistantMessage.original_content = generated;
+            assistantMessage.content = payload.text || generated;
+            generated = assistantMessage.content;
+            updateLastAssistant(assistantMessage);
           } else if (eventLine.includes('status')) {
             toast(payload.message || 'Обновление памяти', 'error');
           } else if (eventLine.includes('error')) {
@@ -447,10 +483,8 @@
   }
 
   async function createDefaultChat(mode = state.currentMode) {
-    const character = mode === 'roleplay' ? (state.data.characters[0] || null) : null;
-    const campaign = mode === 'dnd' ? (state.data.campaigns[0] || null) : null;
     const modeProvider = state.data.mode_settings?.[mode]?.provider_id || null;
-    const chat = await api('/api/chats', { method: 'POST', body: JSON.stringify({ mode, character_id: character?.id || null, campaign_id: campaign?.id || null, provider_id: modeProvider }) });
+    const chat = await api('/api/chats', { method: 'POST', body: JSON.stringify({ mode, character_id: null, campaign_id: null, provider_id: modeProvider }) });
     await loadBootstrap(false);
     await loadChat(chat.id, false);
   }
@@ -554,7 +588,7 @@
     $('#inspector').style.display = 'none';
     $('#page-content').innerHTML = `<div class="page-wrap">
       <div class="page-title-row"><div><div class="page-kicker">БИБЛИОТЕКА</div><h1 class="page-title">Персонажи</h1><p class="page-description">Карточки персонажей, NPC и игровые персоны. Поля карточки попадут в контекст сцены, когда персонаж будет выбран.</p></div><div style="display:flex;gap:7px;flex-wrap:wrap"><button class="secondary-button" id="import-character">Импорт JSON-карточки</button><button class="primary-button" id="new-character">+ Новый персонаж</button><input id="character-file" type="file" accept=".json,application/json" hidden></div></div>
-      ${state.data.characters.length ? `<div class="card-grid">${state.data.characters.map((c) => `<article class="entity-card" data-edit-character="${esc(c.id)}"><div class="entity-card-top"><div class="entity-monogram">${esc((c.name || 'П').slice(0,1).toUpperCase())}</div><span class="tag">${esc(c.tags?.[0] || 'Персонаж')}</span></div><h3>${esc(c.name)}</h3><div class="entity-subtitle">${esc(c.subtitle || 'Без подзаголовка')}</div><p>${esc(c.description || c.personality || 'Добавь описание, характер и вводную реплику.')}</p><div class="entity-card-foot"><span>${c.tags?.length ? c.tags.map((t) => `#${esc(t)}`).join(' ') : 'Карточка персонажа'}</span><span>Изменить ↗</span></div></article>`).join('')}</div>` : `<div class="empty-library"><strong>Пока нет персонажей</strong>Создай первого персонажа или импортируй карточку JSON.</div>`}
+      ${state.data.characters.length ? `<div class="card-grid">${state.data.characters.map((c) => `<article class="entity-card" data-edit-character="${esc(c.id)}"><div class="entity-card-top"><div class="entity-monogram">${esc((c.name || 'П').slice(0,1).toUpperCase())}</div><span class="tag">${esc(c.tags?.[0] || 'Персонаж')}</span></div><h3>${esc(c.name)}</h3><div class="entity-subtitle">${esc([c.race, c.character_class].filter(Boolean).join(' · ') || c.subtitle || 'Без подзаголовка')}</div><p>${esc(c.description || c.abilities || c.personality || 'Добавь описание и характер персонажа.')}</p><div class="entity-card-foot"><span>${c.tags?.length ? c.tags.map((t) => `#${esc(t)}`).join(' ') : 'Карточка персонажа'}</span><span>Изменить ↗</span></div></article>`).join('')}</div>` : `<div class="empty-library"><strong>Пока нет персонажей</strong>Создай первого персонажа или импортируй карточку JSON.</div>`}
     </div>`;
     $('#new-character').addEventListener('click', () => openCharacterModal());
     $('#import-character').addEventListener('click', () => $('#character-file').click());
@@ -562,33 +596,130 @@
     $$('[data-edit-character]').forEach((card) => card.addEventListener('click', () => openCharacterModal(state.data.characters.find((c) => c.id === card.dataset.editCharacter))));
   }
 
+  function renderAIField(entityType, field, label, value, placeholder, options = {}) {
+    const full = !!options.full;
+    const multiline = options.multiline !== false;
+    const required = !!options.required;
+    const minHeight = options.minHeight ? ` style="min-height:${options.minHeight}px"` : '';
+    const cls = `modal-field ai-modal-field${full ? ' full' : ''}`;
+    return `<div class="${cls}">
+      <div class="ai-field-heading"><label for="ai-${entityType}-${field}">${label}</label>
+        <button type="button" class="ai-generate-trigger" data-ai-generate="${field}" data-ai-entity="${entityType}" title="Создать это поле с помощью ИИ">✦ ИИ</button>
+      </div>
+      ${multiline
+        ? `<textarea id="ai-${entityType}-${field}" name="${field}" placeholder="${esc(placeholder || '')}" ${required ? 'required' : ''}${minHeight}>${esc(value || '')}</textarea>`
+        : `<input id="ai-${entityType}-${field}" name="${field}" value="${esc(value || '')}" placeholder="${esc(placeholder || '')}" ${required ? 'required' : ''}>`}
+      <div class="ai-generate-popover" data-ai-popover hidden>
+        <div class="ai-popover-title">Что должно получиться?</div>
+        <textarea rows="3" data-ai-brief placeholder="Опиши желаемый результат, детали, ограничения или идеи…"></textarea>
+        <div class="ai-popover-actions">
+          <button type="button" class="secondary-button" data-ai-cancel>Отмена</button>
+          <button type="button" class="primary-button" data-ai-run>Сгенерировать</button>
+        </div>
+        <div class="ai-popover-note">Инструкция для этого поля уже настроена отдельно.</div>
+      </div>
+    </div>`;
+  }
+
+  function wireAIGeneration(form) {
+    form.querySelectorAll('[data-ai-generate]').forEach((trigger) => {
+      const wrapper = trigger.closest('.ai-modal-field');
+      const popover = wrapper?.querySelector('[data-ai-popover]');
+      if (!wrapper || !popover) return;
+      trigger.addEventListener('click', () => {
+        const open = popover.hidden;
+        form.querySelectorAll('[data-ai-popover]').forEach((item) => { item.hidden = true; });
+        form.querySelectorAll('[data-ai-generate]').forEach((item) => item.setAttribute('aria-expanded', 'false'));
+        popover.hidden = !open;
+        trigger.setAttribute('aria-expanded', String(open));
+        if (open) popover.querySelector('[data-ai-brief]')?.focus();
+      });
+      popover.querySelector('[data-ai-cancel]')?.addEventListener('click', () => {
+        popover.hidden = true;
+        trigger.setAttribute('aria-expanded', 'false');
+      });
+      popover.querySelector('[data-ai-run]')?.addEventListener('click', async () => {
+        const runButton = popover.querySelector('[data-ai-run]');
+        const brief = popover.querySelector('[data-ai-brief]')?.value || '';
+        const target = wrapper.querySelector('[name]');
+        if (!target) return;
+        const context = Object.fromEntries([...new FormData(form).entries()].slice(0, 24).map(([key, value]) => [key, String(value).slice(0, 3500)]));
+        runButton.disabled = true;
+        runButton.textContent = 'Генерирую…';
+        trigger.disabled = true;
+        try {
+          const result = await api('/api/ai/generate-field', {
+            method: 'POST',
+            body: JSON.stringify({
+              entity_type: trigger.dataset.aiEntity,
+              field: trigger.dataset.aiGenerate,
+              brief,
+              context,
+              provider_id: state.providerId || state.data.mode_settings?.[state.currentMode]?.provider_id || null,
+              mode: state.currentMode,
+            }),
+          });
+          target.value = result.text || '';
+          target.dispatchEvent(new Event('input', { bubbles: true }));
+          popover.hidden = true;
+          trigger.setAttribute('aria-expanded', 'false');
+          target.focus();
+          toast('Поле заполнено. Проверь результат и сохрани карточку.');
+        } catch (error) {
+          toast(error.message, 'error');
+        } finally {
+          runButton.disabled = false;
+          runButton.textContent = 'Сгенерировать';
+          trigger.disabled = false;
+        }
+      });
+    });
+  }
+
   function openCharacterModal(character = null) {
-    const c = character || { name: '', subtitle: '', description: '', personality: '', scenario: '', first_message: '', examples: '', tags: [] };
+    const c = character || {
+      name: '', subtitle: '', race: '', character_class: '', abilities: '', backstory: '',
+      goals: '', equipment: '', description: '', personality: '', scenario: '',
+      first_message: '', examples: '', tags: [],
+    };
     openModal(character ? 'Редактировать персонажа' : 'Новый персонаж', `
       <form id="character-form">
         <div class="modal-form-grid">
-          <div class="modal-field"><label>Имя *</label><input name="name" required value="${esc(c.name)}" placeholder="Имя персонажа"></div>
-          <div class="modal-field"><label>Роль / короткое описание</label><input name="subtitle" value="${esc(c.subtitle || '')}" placeholder="Например, капитан стражи"></div>
-          <div class="modal-field full"><label>Описание и внешность</label><textarea name="description" placeholder="Кто этот персонаж, как выглядит, откуда родом…">${esc(c.description || '')}</textarea></div>
-          <div class="modal-field full"><label>Характер и манера общения</label><textarea name="personality" placeholder="Черты характера, мотивация, привычки, стиль речи…">${esc(c.personality || '')}</textarea></div>
-          <div class="modal-field full"><label>Сценарий / отношения / текущая ситуация</label><textarea name="scenario" placeholder="В каком контексте персонаж взаимодействует с игроком…">${esc(c.scenario || '')}</textarea></div>
-          <div class="modal-field full"><label>Первое сообщение</label><textarea name="first_message" style="min-height:95px" placeholder="Стартовая реплика персонажа…">${esc(c.first_message || '')}</textarea></div>
-          <div class="modal-field full"><label>Примеры диалогов</label><textarea name="examples" placeholder="<START>\n{{user}}: Пример\n{{char}}: Ответ…">${esc(c.examples || '')}</textarea></div>
+          ${renderAIField('character','name','Имя *',c.name,'Имя персонажа',{required:true,multiline:false})}
+          ${renderAIField('character','subtitle','Роль / титул',c.subtitle,'Например, капитан городской стражи',{multiline:false})}
+          ${renderAIField('character','race','Раса / происхождение',c.race,'Например, человек из северных княжеств',{multiline:false})}
+          ${renderAIField('character','character_class','Класс / архетип',c.character_class,'Например, следопыт или боевой маг',{multiline:false})}
+          ${renderAIField('character','description','Описание и внешность',c.description,'Внешность, возраст, одежда и заметные детали…',{full:true,minHeight:100})}
+          ${renderAIField('character','personality','Характер и манера общения',c.personality,'Мотивация, привычки, сильные и слабые стороны, стиль речи…',{full:true,minHeight:100})}
+          ${renderAIField('character','abilities','Способности',c.abilities,'Способности, эффекты, ограничения и цена применения…',{full:true,minHeight:115})}
+          ${renderAIField('character','backstory','История персонажа',c.backstory,'Происхождение, ключевые события и важные отношения…',{full:true,minHeight:105})}
+          ${renderAIField('character','goals','Цели и мотивация',c.goals,'Ближайшая цель, долгосрочное стремление и личный конфликт…',{full:true,minHeight:85})}
+          ${renderAIField('character','equipment','Снаряжение',c.equipment,'Оружие, инструменты и личные вещи…',{full:true,minHeight:80})}
+          ${renderAIField('character','scenario','Сценарий / текущая ситуация',c.scenario,'Точка входа в сцену и отношения с игроком…',{full:true,minHeight:95})}
+          ${renderAIField('character','first_message','Первое сообщение',c.first_message,'Стартовая реплика персонажа…',{full:true,minHeight:110})}
+          ${renderAIField('character','examples','Примеры диалогов',c.examples,'Несколько коротких примеров, показывающих голос персонажа…',{full:true,minHeight:100})}
           <div class="modal-field full"><label>Теги через запятую</label><input name="tags" value="${esc((c.tags || []).join(', '))}" placeholder="фэнтези, NPC, спутник"></div>
         </div>
         <div class="modal-footer">${character ? '<button type="button" class="danger-button" id="delete-character">Удалить</button>' : ''}<span style="flex:1"></span><button type="button" class="secondary-button" id="character-cancel">Отмена</button><button type="submit" class="primary-button">Сохранить</button></div>
       </form>`, () => {
+      const form = $('#character-form');
+      wireAIGeneration(form);
       $('#character-cancel').addEventListener('click', closeModal);
-      $('#character-form').addEventListener('submit', async (event) => {
-        event.preventDefault(); const f = new FormData(event.currentTarget);
-        const payload = Object.fromEntries(f.entries()); payload.id = character?.id || null;
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const f = new FormData(event.currentTarget);
+        const payload = Object.fromEntries(f.entries());
+        payload.id = character?.id || null;
         payload.tags = String(payload.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
-        try { await api('/api/characters', { method: 'POST', body: JSON.stringify(payload) }); closeModal(); await loadBootstrap(false); renderPage(); toast('Карточка сохранена.'); }
-        catch (error) { toast(error.message, 'error'); }
+        try {
+          await api('/api/characters', { method: 'POST', body: JSON.stringify(payload) });
+          closeModal(); await loadBootstrap(false); renderPage(); toast('Карточка сохранена.');
+        } catch (error) { toast(error.message, 'error'); }
       });
       $('#delete-character')?.addEventListener('click', async () => {
         if (!confirm(`Удалить персонажа «${character.name}»?`)) return;
-        await api(`/api/characters/${character.id}`, { method: 'DELETE' }); closeModal(); await loadBootstrap(false); renderPage(); toast('Персонаж удалён.');
+        await api(`/api/characters/${character.id}`, { method: 'DELETE' });
+        closeModal(); await loadBootstrap(false); renderPage(); toast('Персонаж удалён.');
       });
     });
   }
@@ -607,31 +738,46 @@
     $('#inspector').style.display = 'none';
     $('#page-content').innerHTML = `<div class="page-wrap">
       <div class="page-title-row"><div><div class="page-kicker">МИРЫ И ПРИКЛЮЧЕНИЯ</div><h1 class="page-title">Кампании</h1><p class="page-description">Сюда складываются сеттинг, правила, заметки сессий и важные факты. Кампания подключается к сцене и становится частью системного контекста.</p></div><button class="primary-button" id="new-campaign">+ Новая кампания</button></div>
-      ${state.data.campaigns.length ? `<div class="card-grid">${state.data.campaigns.map((c) => `<article class="entity-card" data-edit-campaign="${esc(c.id)}"><div class="entity-card-top"><div class="entity-monogram">⌖</div><span class="tag">${esc(c.system || 'Своя система')}</span></div><h3>${esc(c.name)}</h3><div class="entity-subtitle">Мир и правила</div><p>${esc(c.setting || c.notes || 'Добавь описание мира, правил и текущего состояния кампании.')}</p><div class="entity-card-foot"><span>${c.notes ? 'Есть заметки' : 'Новая кампания'}</span><span>Изменить ↗</span></div></article>`).join('')}</div>` : `<div class="empty-library"><strong>Кампаний пока нет</strong>Создай мир для D&D или отдельной ролевой истории.</div>`}
+      ${state.data.campaigns.length ? `<div class="card-grid">${state.data.campaigns.map((c) => `<article class="entity-card" data-edit-campaign="${esc(c.id)}"><div class="entity-card-top"><div class="entity-monogram">⌖</div><span class="tag">${esc(c.system || 'Своя система')}</span></div><h3>${esc(c.name)}</h3><div class="entity-subtitle">${esc([c.genre, c.tone].filter(Boolean).join(' · ') || 'Мир и правила')}</div><p>${esc(c.world || c.setting || c.notes || 'Добавь описание мира, фракции и правила кампании.')}</p><div class="entity-card-foot"><span>${c.notes ? 'Есть заметки' : 'Новая кампания'}</span><span>Изменить ↗</span></div></article>`).join('')}</div>` : `<div class="empty-library"><strong>Кампаний пока нет</strong>Создай мир для D&D или отдельной ролевой истории.</div>`}
     </div>`;
     $('#new-campaign').addEventListener('click', () => openCampaignModal());
     $$('[data-edit-campaign]').forEach((card) => card.addEventListener('click', () => openCampaignModal(state.data.campaigns.find((c) => c.id === card.dataset.editCampaign))));
   }
 
   function openCampaignModal(campaign = null) {
-    const c = campaign || { name: '', system: 'D&D 5e', setting: '', rules: '', notes: '' };
-    openModal(campaign ? 'Редактировать кампанию' : 'Новая кампания', `
+    const c = campaign || {
+      name: '', system: 'Своя система', genre: '', tone: '', world: '',
+      factions: '', magic_system: '', setting: '', rules: '', notes: '',
+    };
+    openModal(campaign ? 'Редактировать мир' : 'Новый мир', `
       <form id="campaign-form"><div class="modal-form-grid">
-        <div class="modal-field"><label>Название *</label><input name="name" required value="${esc(c.name)}" placeholder="Название мира или кампании"></div>
-        <div class="modal-field"><label>Система</label><input name="system" value="${esc(c.system)}" placeholder="D&D 5e, Pathfinder, Своя система"></div>
-        <div class="modal-field full"><label>Сеттинг и устройство мира</label><textarea name="setting" style="min-height:115px" placeholder="География, фракции, история, магия, важные NPC…">${esc(c.setting || '')}</textarea></div>
-        <div class="modal-field full"><label>Правила и договорённости</label><textarea name="rules" placeholder="Домашние правила, проверки, инициатива, ограничения повествования…">${esc(c.rules || '')}</textarea></div>
-        <div class="modal-field full"><label>Текущие заметки и состояние сессии</label><textarea name="notes" style="min-height:95px" placeholder="Где остановилась группа, активные задания, последствия решений…">${esc(c.notes || '')}</textarea></div>
+        ${renderAIField('campaign','name','Название *',c.name,'Название мира или кампании',{required:true,multiline:false})}
+        ${renderAIField('campaign','system','Игровая система',c.system,'D&D 5e, Pathfinder, собственная система…',{multiline:false})}
+        ${renderAIField('campaign','genre','Жанр',c.genre,'Тёмное фэнтези, космическая опера, постапокалипсис…',{multiline:false})}
+        ${renderAIField('campaign','tone','Тон повествования',c.tone,'Суровый, героический, мистический, уютный…',{multiline:false})}
+        ${renderAIField('campaign','world','Устройство мира',c.world,'География, эпоха, регионы и устройство общества…',{full:true,minHeight:110})}
+        ${renderAIField('campaign','setting','Сеттинг и центральный конфликт',c.setting,'Предпосылка, конфликт, повседневная жизнь и причины приключения…',{full:true,minHeight:115})}
+        ${renderAIField('campaign','factions','Фракции и организации',c.factions,'Цели, ресурсы, методы и отношения между фракциями…',{full:true,minHeight:105})}
+        ${renderAIField('campaign','magic_system','Магия и сверхъестественное',c.magic_system,'Источник магии, ограничения, цена и редкость…',{full:true,minHeight:100})}
+        ${renderAIField('campaign','rules','Правила и договорённости',c.rules,'Правила мира и формат игры, без выдумывания неизвестной механики…',{full:true,minHeight:100})}
+        ${renderAIField('campaign','notes','Текущие заметки кампании',c.notes,'Состояние сессии, активные задачи и важные факты…',{full:true,minHeight:95})}
       </div><div class="modal-footer">${campaign ? '<button type="button" class="danger-button" id="delete-campaign">Удалить</button>' : ''}<span style="flex:1"></span><button type="button" class="secondary-button" id="campaign-cancel">Отмена</button><button type="submit" class="primary-button">Сохранить</button></div></form>`, () => {
+      const form = $('#campaign-form');
+      wireAIGeneration(form);
       $('#campaign-cancel').addEventListener('click', closeModal);
-      $('#campaign-form').addEventListener('submit', async (event) => {
-        event.preventDefault(); const payload = Object.fromEntries(new FormData(event.currentTarget).entries()); payload.id = campaign?.id || null;
-        try { await api('/api/campaigns', { method: 'POST', body: JSON.stringify(payload) }); closeModal(); await loadBootstrap(false); renderPage(); toast('Кампания сохранена.'); }
-        catch (error) { toast(error.message, 'error'); }
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
+        payload.id = campaign?.id || null;
+        try {
+          await api('/api/campaigns', { method: 'POST', body: JSON.stringify(payload) });
+          closeModal(); await loadBootstrap(false); renderPage(); toast('Мир сохранён.');
+        } catch (error) { toast(error.message, 'error'); }
       });
       $('#delete-campaign')?.addEventListener('click', async () => {
-        if (!confirm(`Удалить кампанию «${campaign.name}»?`)) return;
-        await api(`/api/campaigns/${campaign.id}`, { method: 'DELETE' }); closeModal(); await loadBootstrap(false); renderPage(); toast('Кампания удалена.');
+        if (!confirm(`Удалить мир «${campaign.name}»?`)) return;
+        await api(`/api/campaigns/${campaign.id}`, { method: 'DELETE' });
+        closeModal(); await loadBootstrap(false); renderPage(); toast('Мир удалён.');
       });
     });
   }
@@ -845,8 +991,8 @@
       const providers = state.data.providers.filter(p => p.enabled);
       return `<section class="settings-panel mode-settings-panel"><div class="mode-panel-heading"><div><span class="mode-badge">${mode === 'dnd' ? 'D&D' : 'ROLEPLAY'}</span><h3>${title}</h3><p>${caption}</p></div></div><form class="form-grid mode-settings-form" data-mode-settings="${mode}">
         <div class="field full"><label>Провайдер по умолчанию</label><select name="provider_id"><option value="">Не назначен</option>${providers.map(p => `<option value="${esc(p.id)}" ${c.provider_id===p.id?'selected':''}>${esc(p.name)} · ${esc(p.model || 'модель не выбрана')}</option>`).join('')}</select></div>
-        <div class="field"><label>Temperature</label><input name="temperature" type="number" min="0" max="2" step="0.01" value="${esc(c.temperature ?? (mode==='dnd' ? 0.72 : 0.95))}"></div>
-        <div class="field"><label>Top P</label><input name="top_p" type="number" min="0" max="1" step="0.01" value="${esc(c.top_p ?? 0.95)}"></div>
+        <div class="field range-field"><div class="range-head"><label>Temperature</label><output class="range-value" data-range-output="${mode}-temperature">${Number(c.temperature ?? (mode==='dnd' ? 0.72 : 0.95)).toFixed(2)}</output></div><input class="setting-range" data-range-input="${mode}-temperature" name="temperature" type="range" min="0" max="2" step="0.01" value="${esc(c.temperature ?? (mode==='dnd' ? 0.72 : 0.95))}"><div class="range-scale"><span>0</span><span>1</span><span>2</span></div></div>
+        <div class="field range-field"><div class="range-head"><label>Top P</label><output class="range-value" data-range-output="${mode}-top_p">${Number(c.top_p ?? 0.95).toFixed(2)}</output></div><input class="setting-range" data-range-input="${mode}-top_p" name="top_p" type="range" min="0" max="1" step="0.01" value="${esc(c.top_p ?? 0.95)}"><div class="range-scale"><span>0</span><span>0.5</span><span>1</span></div></div>
         <div class="field"><label>Max output tokens</label><input name="max_tokens" type="number" min="64" max="32000" step="1" value="${esc(c.max_tokens ?? 1800)}"></div>
         <div class="field"><label>Бюджет контекста</label><input name="context_budget_tokens" type="number" min="2000" max="500000" step="500" value="${esc(c.context_budget_tokens ?? 20000)}"></div>
         <div class="field"><label>Недавняя история</label><input name="recent_budget_tokens" type="number" min="500" max="100000" step="250" value="${esc(c.recent_budget_tokens ?? 9000)}"></div>
@@ -867,11 +1013,25 @@
     $('#page-content').innerHTML = `<div class="page-wrap">
       <div class="page-title-row"><div><div class="page-kicker">РАЗДЕЛЬНЫЕ ПРОФИЛИ РЕЖИМОВ</div><h1 class="page-title">Настройки ИИ</h1><p class="page-description">Roleplay и D&amp;D имеют независимые модели, параметры генерации, бюджеты контекста и настройки памяти. Переключение режима не перезаписывает другой профиль.</p></div></div>
       <section class="settings-panel global-persona"><h3>Общие сведения об игроке</h3><form id="persona-form" class="form-grid"><div class="field"><label>Имя игрока</label><input name="user_name" value="${esc(s.user_name || 'Игрок')}"></div><div class="field full"><label>Персона / краткое описание игрока</label><textarea name="user_persona" style="min-height:90px">${esc(s.user_persona || '')}</textarea></div><div class="field full"><button class="primary-button" type="submit">Сохранить</button></div></form></section>
+      <section class="settings-panel translation-panel"><div class="mode-panel-heading"><div><span class="mode-badge">ЯЗЫК</span><h3>Автоматический перевод ответов</h3><p>После генерации Ember переводит ответ выбранной моделью. Исходный текст остаётся доступен по кнопке «Показать оригинал».</p></div></div>
+        <form id="translation-form" class="form-grid">
+          <div class="field"><label>Язык перевода</label><select name="translation_language">
+            ${['Русский','English','Čeština','Українська','Polski','Deutsch','Français','Español','Italiano','Português','日本語','中文','한국어'].map((language) => `<option value="${esc(language)}" ${(s.translation_language || 'Русский') === language ? 'selected' : ''}>${esc(language)}</option>`).join('')}
+          </select></div>
+          <div class="field full check-row"><label><input type="checkbox" name="auto_translate" ${s.auto_translate === 'true' ? 'checked' : ''}> Переводить каждый ответ автоматически</label><span class="field-note">Перевод использует тот же API-профиль и создаёт дополнительный запрос к модели. Это может увеличить стоимость и время ответа.</span></div>
+          <div class="field full"><button class="primary-button" type="submit">Сохранить переводчик</button></div>
+        </form>
+      </section>
       <div class="mode-settings-grid">${makeModePanel('roleplay','Обычная ролевая игра','Более свободная подача, характеры, эмоции и длинные сцены.')}${makeModePanel('dnd','Dungeons & Dragons','Более сдержанная генерация, точность правил и игровое состояние.')}</div>
       <div class="api-warning" style="margin-top:15px"><strong>Как работает память.</strong> Полная история остаётся локально. В каждый запрос попадают системные инструкции, краткая сводка, закреплённые факты, несколько старых фрагментов, найденных по ключевым словам и ограниченное окно последних сообщений. Подсчёт контекста до запроса приблизительный; точные цифры берутся из usage API, когда провайдер их возвращает.</div>
     </div>`;
     $('#persona-form').addEventListener('submit', (event) => saveSettingsForm(event, ['user_name','user_persona']));
-    $$('.mode-settings-form').forEach(form => form.addEventListener('submit', async (event) => {
+    $('#translation-form').addEventListener('submit', (event) => saveSettingsForm(event, ['translation_language','auto_translate']));
+    $('[data-range-input]').forEach((input) => input.addEventListener('input', () => {
+      const output = document.querySelector(`[data-range-output="${input.dataset.rangeInput}"]`);
+      if (output) output.textContent = Number(input.value).toFixed(2);
+    }));
+    $('.mode-settings-form').forEach(form => form.addEventListener('submit', async (event) => {
       event.preventDefault(); const mode = form.dataset.modeSettings; const values = {};
       new FormData(form).forEach((value, key) => { values[key] = value; });
       values.auto_summary = $('input[name="auto_summary"]', form).checked;
@@ -887,7 +1047,10 @@
 
   async function saveSettingsForm(event, keys) {
     event.preventDefault(); const form = new FormData(event.currentTarget); const values = {};
-    keys.forEach((key) => { values[key] = form.get(key); });
+    keys.forEach((key) => {
+      const control = event.currentTarget.elements.namedItem(key);
+      values[key] = control?.type === 'checkbox' ? String(control.checked) : form.get(key);
+    });
     try { state.data.settings = await api('/api/settings', { method: 'POST', body: JSON.stringify({ values }) }); toast('Настройки сохранены.'); }
     catch (error) { toast(error.message, 'error'); }
   }
@@ -904,6 +1067,7 @@
   }
 
   async function switchMode(mode) {
+    setModeMenu(false);
     if (!['roleplay', 'dnd'].includes(mode) || mode === state.currentMode) return;
     state.currentMode = mode;
     state.data.prompts = state.data.prompts_by_mode?.[mode] || [];
@@ -936,7 +1100,35 @@
     event.preventDefault();
     openNewSceneModal();
   });
-  $('#active-mode').addEventListener('change', async (event) => { switchMode(event.target.value).catch(error => toast(error.message, 'error')); });
+  $('#active-mode-trigger').addEventListener('click', () => {
+    setModeMenu($('#active-mode-menu').hidden);
+  });
+  $('#active-mode-menu').addEventListener('click', (event) => {
+    const option = event.target.closest('[data-mode-option]');
+    if (!option) return;
+    setModeMenu(false);
+    switchMode(option.dataset.modeOption).catch(error => toast(error.message, 'error'));
+  });
+  $('#active-mode-trigger').addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      setModeMenu(true);
+    }
+  });
+  $('#active-mode-menu').addEventListener('keydown', (event) => {
+    const options = [...$('#active-mode-menu').querySelectorAll('[data-mode-option]')];
+    const current = options.indexOf(document.activeElement);
+    if (event.key === 'Escape') {
+      event.preventDefault(); setModeMenu(false); $('#active-mode-trigger').focus();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      options[(current + direction + options.length) % options.length]?.focus();
+    }
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (!$('#mode-switcher')?.contains(event.target)) setModeMenu(false);
+  });
   $('#active-provider').addEventListener('change', async (event) => {
     state.providerId = event.target.value;
     if (state.chatId) {
