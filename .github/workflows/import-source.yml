@@ -35,7 +35,10 @@ jobs:
 
           rm -rf bootstrap payload
           tar -xJf /tmp/ember-source.tar.xz -C "$GITHUB_WORKSPACE"
-          rm -f .github/workflows/import-source.yml
+
+          # The workflow token cannot modify workflow files. Add CI/release workflows
+          # separately through the repository API after source import.
+          rm -f .github/workflows/ci.yml .github/workflows/release.yml
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
