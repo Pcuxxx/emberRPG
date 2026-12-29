@@ -1,7 +1,7 @@
 @echo off
-setlocal
+setlocal EnableExtensions
 cd /d "%~dp0"
-title Ember RPG - Local Server
+title Ember RPG
 
 where py >nul 2>nul
 if %errorlevel%==0 (
@@ -19,31 +19,36 @@ if %errorlevel%==0 (
 
 %PYTHON% -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)"
 if errorlevel 1 (
-    echo Python 3.11 or newer is required. Update Python or adjust the Python launcher.
+    echo Python 3.11 or newer is required.
     pause
     exit /b 1
 )
 
 if not exist ".venv\Scripts\python.exe" (
-    echo [1/3] Creating a private Python environment...
+    echo Creating a private Python environment for the first launch...
     %PYTHON% -m venv .venv
     if errorlevel 1 goto failed
 )
 
 ".venv\Scripts\python.exe" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)"
 if errorlevel 1 (
-    echo The existing .venv uses an unsupported Python version. Delete .venv and rerun after installing Python 3.11+.
+    echo The existing .venv uses an unsupported Python version.
+    echo Delete .venv and run this file again after installing Python 3.11+.
     pause
     exit /b 1
 )
 
-echo [2/3] Checking application dependencies...
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements.txt
-if errorlevel 1 goto failed
+rem Fast path: no PyPI check on ordinary launches.
+".venv\Scripts\python.exe" -c "import fastapi, uvicorn, httpx, cryptography, multipart" >nul 2>nul
+if errorlevel 1 (
+    echo Installing or repairing missing application dependencies...
+    ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check --no-warn-script-location -r requirements.txt
+    if errorlevel 1 goto failed
+)
 
-echo [3/3] Starting Ember RPG...
-echo Keep this window open while using the application.
+echo Starting Ember RPG...
 echo Local address: http://127.0.0.1:8765
+echo Keep this window open while using the application. Press Ctrl+C to stop.
 ".venv\Scripts\python.exe" run.py
 if errorlevel 1 goto failed
 exit /b 0
