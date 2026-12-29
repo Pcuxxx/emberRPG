@@ -175,7 +175,7 @@
     $('#topbar-title').textContent = titles[state.page] || 'Рабочее пространство';
     const modeLabel = $('#active-mode-label');
     if (modeLabel) modeLabel.textContent = state.currentMode === 'dnd' ? 'D&D / Dungeon Master' : 'Обычная ролевая игра';
-    $('#active-mode-menu [data-mode-option]').forEach((option) => {
+    $$('#active-mode-menu [data-mode-option]').forEach((option) => {
       const active = option.dataset.modeOption === state.currentMode;
       option.setAttribute('aria-selected', String(active));
       option.classList.toggle('active', active);
@@ -268,7 +268,7 @@
     $('#inspector').style.display = state.inspectorVisible ? '' : 'none';
     renderInspector();
     bindChatEvents();
-    $('[data-original-toggle]').forEach((button) => button.addEventListener('click', () => {
+    $$('[data-original-toggle]').forEach((button) => button.addEventListener('click', () => {
       const message = state.messages.find((item) => item.id === button.dataset.originalToggle);
       const textNode = button.closest('.message')?.querySelector('.message-text');
       if (!message?.original_content || !textNode) return;
@@ -832,7 +832,7 @@
       article.innerHTML = `<div class="prompt-card-head"><input type="checkbox" data-prompt-field="enabled" checked><input type="text" data-prompt-field="name" value="Новый блок"><select class="prompt-role" data-prompt-field="role"><option value="system">System</option><option value="user">User</option><option value="assistant">Assistant</option></select><div class="prompt-actions"><button type="button" data-prompt-move="up">↑</button><button type="button" data-prompt-move="down">↓</button><button type="button" data-prompt-remove>×</button></div></div><textarea data-prompt-field="content" placeholder="Инструкция для модели…"></textarea>`;
       stack.append(article); wirePromptCard(article);
     });
-    $('#prompt-stack .prompt-card').forEach(wirePromptCard);
+    $$('#prompt-stack .prompt-card').forEach(wirePromptCard);
     api('/api/prompt-presets').then((presets) => {
       const relevant = presets.filter((preset) => preset.mode === state.currentMode);
       $('#prompt-preset-select').innerHTML = '<option value="">Выбери готовый набор…</option>' +
@@ -1027,11 +1027,11 @@
     </div>`;
     $('#persona-form').addEventListener('submit', (event) => saveSettingsForm(event, ['user_name','user_persona']));
     $('#translation-form').addEventListener('submit', (event) => saveSettingsForm(event, ['translation_language','auto_translate']));
-    $('[data-range-input]').forEach((input) => input.addEventListener('input', () => {
+    $$('[data-range-input]').forEach((input) => input.addEventListener('input', () => {
       const output = document.querySelector(`[data-range-output="${input.dataset.rangeInput}"]`);
       if (output) output.textContent = Number(input.value).toFixed(2);
     }));
-    $('.mode-settings-form').forEach(form => form.addEventListener('submit', async (event) => {
+    $$('.mode-settings-form').forEach(form => form.addEventListener('submit', async (event) => {
       event.preventDefault(); const mode = form.dataset.modeSettings; const values = {};
       new FormData(form).forEach((value, key) => { values[key] = value; });
       values.auto_summary = $('input[name="auto_summary"]', form).checked;
