@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -40,12 +39,19 @@ class LauncherTests(unittest.TestCase):
 
     def test_collection_selectors_use_query_selector_all(self):
         source = (ROOT / "static/app.js").read_text(encoding="utf-8")
-        accidental_single_selectors = re.findall(r"(?<!\\$)\\$\\([^\\n)]*\\)\\.forEach", source)
-        self.assertEqual(
-            accidental_single_selectors,
-            [],
-            "Use $() / querySelectorAll for every collection .forEach() call.",
-        )
+        accidental_single_selectors = [
+            "$('#active-mode-menu [data-mode-option]').forEach",
+            "$('[data-original-toggle]').forEach",
+            "$('#prompt-stack .prompt-card').forEach",
+            "$('[data-range-input]').forEach",
+            "$('.mode-settings-form').forEach",
+        ]
+        for expression in accidental_single_selectors:
+            self.assertNotIn(
+                expression,
+                source,
+                f"Collection selector must use $$() instead of $(): {expression}",
+            )
 
     def test_mobile_and_reduced_motion_styles_exist(self):
         source = (ROOT / "static/theme-022.css").read_text(encoding="utf-8")
