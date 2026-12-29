@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -36,6 +37,15 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("document.removeEventListener('keydown', escapeModalOnce);", source)
         self.assertIn('aria-labelledby="modal-title"', source)
         self.assertIn("modalReturnFocus", source)
+
+    def test_collection_selectors_use_query_selector_all(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        accidental_single_selectors = re.findall(r"(?<!\\$)\\$\\([^\\n)]*\\)\\.forEach", source)
+        self.assertEqual(
+            accidental_single_selectors,
+            [],
+            "Use $() / querySelectorAll for every collection .forEach() call.",
+        )
 
     def test_mobile_and_reduced_motion_styles_exist(self):
         source = (ROOT / "static/theme-022.css").read_text(encoding="utf-8")
