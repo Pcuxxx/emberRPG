@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    if: startsWith(github.ref, 'refs/tags/') || contains(github.event.head_commit.message, 'Bootstrap release v0.2.1')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout SHA-256 release source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v0.2.1"
+          fi
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          git init --object-format=sha256
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          git checkout --detach "refs/tags/$TAG"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Verify source
+        run: |
+          python -m compileall -q .
+          python -m unittest discover -s tests -v
+
+      - name: Build release archives
+        run: python scripts/build_release.py --version "${RELEASE_TAG#v}"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            "dist/EmberRPG-$RELEASE_TAG.zip" \
+            "dist/EmberRPG-$RELEASE_TAG.tar.gz" \
+            "dist/SHA256SUMS.txt" \
+            --title "Ember RPG $RELEASE_TAG" \
+            --generate-notes
