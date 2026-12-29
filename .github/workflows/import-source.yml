@@ -3,7 +3,7 @@ name: Import bundled Ember RPG source
 on:
   push:
     paths:
-      - 'bootstrap/source.bundle'
+      - 'payload/ember-source-22.b64'
 
 permissions:
   contents: write
@@ -21,12 +21,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cp bootstrap/source.bundle /tmp/EmberRPG.bundle
-          git bundle verify /tmp/EmberRPG.bundle
-          git clone --quiet /tmp/EmberRPG.bundle /tmp/EmberRPG-source
-          git -C /tmp/EmberRPG-source archive main | tar -x -C "$GITHUB_WORKSPACE"
-
-          rm -rf bootstrap
+          cat payload/ember-source-*.b64 > /tmp/ember-source.tar.xz.b64
+          base64 --decode /tmp/ember-source.tar.xz.b64 > /tmp/ember-source.tar.xz
+          xz -t /tmp/ember-source.tar.xz
+          tar -tJf /tmp/ember-source.tar.xz >/dev/null
+          rm -rf bootstrap payload
+          tar -xJf /tmp/ember-source.tar.xz -C "$GITHUB_WORKSPACE"
           rm -f .github/workflows/import-source.yml
 
           git config user.name "github-actions[bot]"
