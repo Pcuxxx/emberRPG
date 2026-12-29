@@ -53,9 +53,9 @@ def _split_chunks(text: str, limit: int = MAX_QUERY_CHARS, protected_tokens: tup
     remaining = text
     while len(remaining) > limit:
         cut = max(
-            remaining.rfind("\n\n", 0, limit + 1),
-            remaining.rfind("\n", 0, limit + 1),
-            remaining.rfind(" ", 0, limit + 1),
+            remaining.rfind("\n\n", 0, limit),
+            remaining.rfind("\n", 0, limit),
+            remaining.rfind(" ", 0, limit),
         )
         cut = cut + 1 if cut >= limit // 2 else limit
         for token in protected_tokens:
