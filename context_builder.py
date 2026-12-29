@@ -130,7 +130,19 @@ def build_context(
     char_name = (character or {}).get("name", "Character")
     character_parts = []
     if character:
-        for label, key in (("Role", "subtitle"), ("Description", "description"), ("Personality", "personality"), ("Scenario", "scenario"), ("Speech examples", "examples")):
+        for label, key in (
+            ("Role", "subtitle"),
+            ("Race / origin", "race"),
+            ("Class / archetype", "character_class"),
+            ("Description", "description"),
+            ("Personality", "personality"),
+            ("Abilities", "abilities"),
+            ("Backstory", "backstory"),
+            ("Goals", "goals"),
+            ("Equipment", "equipment"),
+            ("Scenario", "scenario"),
+            ("Speech examples", "examples"),
+        ):
             value = str(character.get(key) or "").strip()
             if value:
                 character_parts.append(f"{label}:\n{value}")
@@ -138,8 +150,19 @@ def build_context(
 
     campaign_parts = []
     if campaign:
-        campaign_parts.append(f"Campaign: {campaign['name']}\nRuleset: {campaign.get('system', 'Custom')}")
-        for label, key in (("Setting", "setting"), ("Rules", "rules"), ("Current notes", "notes")):
+        campaign_parts.append(
+            f"Campaign: {campaign['name']}\nRuleset: {campaign.get('system', 'Custom')}"
+        )
+        for label, key in (
+            ("Genre", "genre"),
+            ("Tone", "tone"),
+            ("World structure", "world"),
+            ("Factions", "factions"),
+            ("Magic system", "magic_system"),
+            ("Setting", "setting"),
+            ("Rules", "rules"),
+            ("Current notes", "notes"),
+        ):
             value = str(campaign.get(key) or "").strip()
             if value:
                 campaign_parts.append(f"{label}:\n{value}")

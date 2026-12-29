@@ -430,3 +430,34 @@ class Ember040WorldbuilderTests(TemporaryDatabaseCase):
             self.assertEqual(assistant["output_tokens"], 11)
             self.assertEqual(assistant["total_tokens"], 41)
             self.assertAlmostEqual(assistant["cost_usd"], 0.0003)
+
+
+    def test_new_character_and_world_fields_reach_model_context(self):
+        character_messages, _ = build_context(
+            chat_id="context-character-test", mode="roleplay",
+            character={
+                "name": "Мира", "race": "Полуэльф", "character_class": "Следопыт",
+                "abilities": "Читает следы", "backstory": "Выросла на границе",
+                "goals": "Найти отряд", "equipment": "Старый компас",
+            },
+            campaign=None, current_message="Продолжим сцену.",
+            global_settings={}, mode_settings={},
+        )
+        character_text = "\n".join(message["content"] for message in character_messages)
+        for expected in ("Полуэльф", "Следопыт", "Читает следы", "Выросла на границе", "Старый компас"):
+            self.assertIn(expected, character_text)
+
+        campaign_messages, _ = build_context(
+            chat_id="context-campaign-test", mode="dnd", character=None,
+            campaign={
+                "name": "Соль и пепел", "system": "Собственная система", "genre": "Мрачное фэнтези",
+                "tone": "Мрачный, но не безнадёжный", "world": "Архипелаг после катастрофы",
+                "factions": "Орден навигаторов", "magic_system": "Магия зависит от памяти",
+                "setting": "Города борются за маяки", "rules": "Броски открытые",
+            },
+            current_message="Начинаем приключение.",
+            global_settings={}, mode_settings={},
+        )
+        campaign_text = "\n".join(message["content"] for message in campaign_messages)
+        for expected in ("Архипелаг после катастрофы", "Орден навигаторов", "Магия зависит от памяти", "Мрачное фэнтези"):
+            self.assertIn(expected, campaign_text)
