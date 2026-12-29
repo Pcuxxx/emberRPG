@@ -1,0 +1,48 @@
+name: Import bundled Ember RPG source
+
+on:
+  push:
+    paths:
+      - 'bootstrap/EmberRPG-v0.2.1.bundle.b64'
+
+permissions:
+  contents: write
+
+jobs:
+  import-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Restore project files and publish v0.2.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUNDLE_B64="bootstrap/EmberRPG-v0.2.1.bundle.b64"
+          if [[ ! -s "$BUNDLE_B64" ]]; then
+            echo "Bootstrap bundle already consumed; nothing to do."
+            exit 0
+          fi
+
+          base64 --decode "$BUNDLE_B64" > /tmp/EmberRPG.bundle
+          git clone --quiet /tmp/EmberRPG.bundle /tmp/EmberRPG-source
+          git -C /tmp/EmberRPG-source archive main | tar -x -C "$GITHUB_WORKSPACE"
+          rm -rf bootstrap
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No source changes to import."
+            exit 0
+          fi
+          git commit -m "Import Ember RPG source and prepare v0.2.1"
+          git push origin HEAD:main
+
+          if ! git rev-parse -q --verify "refs/tags/v0.2.1" >/dev/null; then
+            git tag -a v0.2.1 -m "Ember RPG 0.2.1"
+          fi
+          git push origin refs/tags/v0.2.1
