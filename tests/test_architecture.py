@@ -387,7 +387,7 @@ class Ember040WorldbuilderTests(TemporaryDatabaseCase):
             self.assertEqual(backstory.status_code, 200, backstory.text)
             self.assertEqual(abilities.json()["text"], "Поле заполнено.")
             self.assertNotEqual(captured[0], captured[1])
-            self.assertIn("способности", captured[0].lower())
+            self.assertIn("способностей", captured[0].lower())
             self.assertIn("биографию", captured[1].lower())
 
     def test_auto_translation_keeps_original_and_combines_usage(self):
