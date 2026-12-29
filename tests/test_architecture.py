@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import database
+from context_builder import build_context, memory_snapshot, save_memory
+from providers import _normalize_usage, build_anthropic_payload
+from fastapi.testclient import TestClient
+from app import app
+
+
+class TemporaryDatabaseCase(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.temp.name) / "test.sqlite3"
+        self.db_patch = patch.object(database, "DB_PATH", self.db_path)
+        self.db_patch.start()
+        database.init_db()
+
+    def tearDown(self):
+        self.db_patch.stop()
+        self.temp.cleanup()
+
+
+class ModeAndMemoryTests(TemporaryDatabaseCase):
+    def test_mode_defaults_and_prompt_sets_are_independent(self):
+        with database.db() as conn:
+            roleplay = conn.execute(
+                "SELECT name FROM prompt_blocks WHERE mode='roleplay' ORDER BY order_index"
+            ).fetchall()
+            dnd = conn.execute(
+                "SELECT name FROM prompt_blocks WHERE mode='dnd' ORDER BY order_index"
+            ).fetchall()
+        self.assertGreaterEqual(len(roleplay), 6)
+        self.assertGreaterEqual(len(dnd), 6)
+        self.assertNotEqual([r["name"] for r in roleplay], [r["name"] for r in dnd])
+
+        with database.db() as conn:
+            rp = json.loads(conn.execute("SELECT config_json FROM mode_settings WHERE mode='roleplay'").fetchone()[0])
+            dnd_cfg = json.loads(conn.execute("SELECT config_json FROM mode_settings WHERE mode='dnd'").fetchone()[0])
+        self.assertNotEqual(rp["temperature"], dnd_cfg["temperature"])
+        self.assertNotEqual(rp["recent_budget_tokens"], dnd_cfg["recent_budget_tokens"])
+
+    def test_prompt_seed_migration_adds_missing_defaults_without_overwriting_custom_text(self):
+        with database.db() as conn:
+            conn.execute(
+                "UPDATE prompt_blocks SET content='User custom narrator prompt' WHERE mode='roleplay' AND name='Roleplay · Core narrator'"
+            )
+            conn.execute(
+                "DELETE FROM prompt_blocks WHERE mode='roleplay' AND name='Roleplay · Mature themes and boundaries'"
+            )
+            conn.execute("DELETE FROM settings WHERE key='prompt_seed_version'")
+
+        database.init_db()
+        with database.db() as conn:
+            rows = {row["name"]: row["content"] for row in conn.execute("SELECT name,content FROM prompt_blocks WHERE mode='roleplay'")}
+        self.assertIn("Roleplay · Mature themes and boundaries", rows)
+        self.assertEqual(rows["Roleplay · Core narrator"], "User custom narrator prompt")
+
+        with database.db() as conn:
+            conn.execute(
+                "DELETE FROM prompt_blocks WHERE mode='roleplay' AND name='Roleplay · Mature themes and boundaries'"
+            )
+        database.init_db()
+        with database.db() as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM prompt_blocks WHERE mode='roleplay' AND name='Roleplay · Mature themes and boundaries'"
+            ).fetchone()[0]
+        self.assertEqual(count, 0)  # a deliberately removed block is not restored on every startup
+
+    def test_fts_retrieves_old_relevant_detail_outside_recent_window(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Long scene", "roleplay", now, now),
+            )
+            conn.execute(
+                "INSERT INTO chat_memory(chat_id,summary,pinned_facts_json,updated_at) VALUES(?,?,?,?)",
+                (chat_id, "The party is travelling north.", json.dumps(["The narrator must never alter player choices."]), now),
+            )
+            messages = [
+                (database.new_id(), "user", "At the silver lighthouse, Mira hid the brass key beneath the cracked compass."),
+                (database.new_id(), "assistant", "The old keeper watched the storm gather."),
+            ]
+            for i in range(18):
+                messages.append((database.new_id(), "user" if i % 2 == 0 else "assistant", f"Recent filler message {i} " + ("ordinary weather and travel notes. " * 24)))
+            for index, (mid, role, content) in enumerate(messages):
+                conn.execute(
+                    "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                    (mid, chat_id, role, content, "complete", f"2026-01-01T00:{index:02d}:00+00:00"),
+                )
+
+        context, metrics = build_context(
+            chat_id=chat_id,
+            mode="roleplay",
+            character=None,
+            campaign=None,
+            current_message="Where was the brass key hidden at the silver lighthouse?",
+            global_settings={"user_name": "Player", "user_persona": ""},
+            mode_settings={
+                "context_budget_tokens": 24000,
+                "max_tokens": 300,
+                "recent_budget_tokens": 700,
+                "memory_budget_tokens": 500,
+                "recall_budget_tokens": 1200,
+                "lore_budget_tokens": 0,
+            },
+        )
+        joined = "\n".join(message["content"] for message in context)
+        self.assertIn("brass key beneath the cracked compass", joined)
+        self.assertIn("The narrator must never alter", joined)
+        self.assertGreaterEqual(metrics["retrieved_messages"], 1)
+        self.assertLess(metrics["recent_messages"], len(messages))
+
+    def test_full_history_is_kept_locally_and_summary_cursor_is_used(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Memory", "roleplay", now, now),
+            )
+            ids = []
+            for index in range(14):
+                mid = database.new_id()
+                ids.append(mid)
+                conn.execute(
+                    "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                    (mid, chat_id, "user" if index % 2 == 0 else "assistant", f"message {index}", "complete", f"2026-01-01T00:{index:02d}:00+00:00"),
+                )
+        save_memory(chat_id, summary="Old event summary.", summary_until_message_id=ids[5], pinned_facts=["Mira trusts the keeper."])
+        snapshot = memory_snapshot(chat_id)
+        self.assertEqual(snapshot["summary"], "Old event summary.")
+        with database.db() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM messages WHERE chat_id=?", (chat_id,)).fetchone()[0], 14)
+        from context_builder import messages_to_summarize
+        result = messages_to_summarize(chat_id, 4)
+        self.assertEqual([item["id"] for item in result], ids[6:10])  # newest four remain outside the summary window
+        self.assertEqual(snapshot["pinned_facts"], ["Mira trusts the keeper."])
+
+
+class ProviderFormatTests(unittest.TestCase):
+    def test_anthropic_payload_uses_temperature_without_top_p(self):
+        payload = build_anthropic_payload(
+            {"model": "claude-test", "params_json": '{"metadata":{"user_id":"local"}}'},
+            [
+                {"role": "system", "content": "Be a narrator."},
+                {"role": "user", "content": "Start."},
+            ],
+            {"temperature": 0.7, "top_p": 0.9, "max_tokens": 512},
+            stream=True,
+        )
+        self.assertEqual(payload["model"], "claude-test")
+        self.assertEqual(payload["temperature"], 0.7)
+        self.assertNotIn("top_p", payload)
+        self.assertTrue(payload["stream"])
+        self.assertEqual(payload["system"], "Be a narrator.")
+        self.assertEqual(payload["metadata"], {"user_id": "local"})
+
+    def test_anthropic_usage_includes_cache_accounting(self):
+        usage = _normalize_usage({
+            "input_tokens": 100,
+            "output_tokens": 25,
+            "cache_read_input_tokens": 40,
+            "cache_creation_input_tokens": 10,
+        })
+        self.assertEqual(usage["reported_input_tokens"], 100)
+        self.assertEqual(usage["input_tokens"], 150)
+        self.assertEqual(usage["output_tokens"], 25)
+        self.assertEqual(usage["total_tokens"], 175)
+
+    def test_openai_prompt_tokens_are_not_double_counted_when_cached(self):
+        usage = _normalize_usage({
+            "prompt_tokens": 100,
+            "completion_tokens": 25,
+            "prompt_tokens_details": {"cached_tokens": 40},
+        })
+        self.assertEqual(usage["input_tokens"], 100)
+        self.assertEqual(usage["total_tokens"], 125)
+
+
+class APIIntegrationTests(TemporaryDatabaseCase):
+    def setUp(self):
+        super().setUp()
+        self.client_context = TestClient(app, base_url="http://127.0.0.1")
+        self.client = self.client_context.__enter__()
+
+    def tearDown(self):
+        self.client_context.__exit__(None, None, None)
+        super().tearDown()
+
+    def test_health_endpoint_reports_application_version(self):
+        response = self.client.get("/api/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["ok"])
+        self.assertEqual(response.json()["version"], "0.2.1")
+
+    def test_root_serves_the_local_application_shell(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("ROLEPLAY WORKSPACE", response.text)
+        self.assertIn("v0.2.1", response.text)
+
+    def test_roleplay_and_dnd_chats_use_separate_modes(self):
+        roleplay = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Scene"})
+        dnd = self.client.post("/api/chats", json={"mode": "dnd", "title": "Campaign"})
+        self.assertEqual(roleplay.status_code, 200)
+        self.assertEqual(dnd.status_code, 200)
+        self.assertEqual(roleplay.json()["mode"], "roleplay")
+        self.assertEqual(dnd.json()["mode"], "dnd")
+        self.assertNotEqual(roleplay.json()["id"], dnd.json()["id"])
+
+        self.client.post("/api/mode-settings/roleplay", json={"values": {"temperature": 1.1}})
+        self.client.post("/api/mode-settings/dnd", json={"values": {"temperature": 0.5}})
+        settings = self.client.get("/api/mode-settings").json()
+        self.assertEqual(settings["roleplay"]["temperature"], 1.1)
+        self.assertEqual(settings["dnd"]["temperature"], 0.5)
+
+    def test_secret_like_custom_header_cannot_be_saved_in_plaintext(self):
+        response = self.client.post("/api/providers", json={
+            "name": "Unsafe header", "protocol": "openai", "base_url": "https://example.test/v1",
+            "model": "model", "auth_mode": "none", "headers": {"X-API-Key": "plain-secret"},
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("{{api_key}}", response.json()["detail"])
+
+
+    def test_streaming_send_persists_provider_usage(self):
+        provider_response = self.client.post("/api/providers", json={
+            "name": "Mock stream", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
+            "model": "mock-model", "auth_mode": "none", "stream_usage": False,
+        })
+        self.assertEqual(provider_response.status_code, 200)
+        provider_id = provider_response.json()["id"]
+        self.client.post("/api/mode-settings/roleplay", json={"values": {"provider_id": provider_id}})
+        chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Streaming smoke"}).json()
+
+        async def fake_stream(provider, messages, generation):
+            yield {"type": "meta", "model": "mock-model"}
+            yield {"type": "delta", "text": "A small lantern glows."}
+            yield {"type": "usage", "usage": {"input_tokens": 123, "output_tokens": 8, "total_tokens": 131, "cost_usd": 0.0002}}
+
+        with patch("app.stream_completion_events", fake_stream):
+            response = self.client.post(f"/api/chats/{chat['id']}/send", json={"message": "Describe the room."})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("event: delta", response.text)
+        self.assertIn("A small lantern glows.", response.text)
+        self.assertIn('"total_tokens": 131', response.text)
+
+        saved = self.client.get(f"/api/chats/{chat['id']}").json()
+        assistant = [message for message in saved["messages"] if message["role"] == "assistant"][-1]
+        self.assertEqual(assistant["status"], "complete")
+        self.assertEqual(assistant["input_tokens"], 123)
+        self.assertEqual(assistant["output_tokens"], 8)
+        self.assertAlmostEqual(assistant["cost_usd"], 0.0002)
+
+    def test_provider_secret_is_not_returned_by_bootstrap(self):
+        response = self.client.post("/api/providers", json={
+            "name": "Custom", "protocol": "openai", "base_url": "https://example.test/v1",
+            "model": "test-model", "auth_mode": "bearer", "api_key": "super-secret-test-token",
+            "headers": {"X-Project": "ember"}, "stream_usage": False,
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["stream_usage"])
+        bootstrap = self.client.get("/api/bootstrap")
+        self.assertEqual(bootstrap.status_code, 200)
+        self.assertNotIn("super-secret-test-token", bootstrap.text)
+        self.assertTrue(bootstrap.json()["providers"][0]["has_api_key"])
+
+
+if __name__ == "__main__":
+    unittest.main()

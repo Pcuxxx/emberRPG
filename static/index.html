@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171a1b">
+  <title>Ember — RPG workspace</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <aside class="sidebar">
+      <div class="brand-lockup">
+        <div class="brand-mark" aria-hidden="true"><span></span><i></i></div>
+        <div><div class="brand-name">ember</div><div class="brand-subtitle">ROLEPLAY WORKSPACE</div></div>
+      </div>
+
+      <button class="new-scene-button" id="new-scene"><span class="plus">+</span> Новая сцена</button>
+
+      <div class="nav-caption">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+      <nav class="main-nav" aria-label="Основная навигация">
+        <button class="nav-item active" data-page="chat"><span class="nav-icon">◫</span><span>Сцены</span></button>
+        <button class="nav-item" data-page="characters"><span class="nav-icon">♙</span><span>Персонажи</span><span class="nav-count" id="characters-count">0</span></button>
+        <button class="nav-item" data-page="campaigns"><span class="nav-icon">⌖</span><span>Кампании</span><span class="nav-count" id="campaigns-count">0</span></button>
+        <button class="nav-item" data-page="lore"><span class="nav-icon">▤</span><span>База знаний</span></button>
+      </nav>
+
+      <div class="nav-caption prompt-caption">КОНСТРУКТОР</div>
+      <nav class="main-nav">
+        <button class="nav-item" data-page="prompts"><span class="nav-icon">≡</span><span>Промты</span></button>
+        <button class="nav-item" data-page="api"><span class="nav-icon">⌘</span><span>Подключения API</span><span class="status-dot" id="api-status-dot"></span></button>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span><span>Настройки</span></button>
+        <div class="local-indicator"><span class="local-pulse"></span><span>Работает локально</span><span class="version-label">v0.2.1</span></div>
+      </div>
+    </aside>
+
+    <section class="library-rail" id="library-rail">
+      <div class="rail-heading"><div><div class="eyebrow">ВАША БИБЛИОТЕКА</div><h2>Сцены</h2></div><button class="icon-button" id="rail-refresh" title="Обновить список">↻</button></div>
+      <div class="rail-search"><span>⌕</span><input id="scene-search" type="search" placeholder="Найти сцену…" autocomplete="off"></div>
+      <div class="rail-section-label">НЕДАВНИЕ</div>
+      <div id="chat-list" class="chat-list"></div>
+      <div class="rail-footer-note">История хранится на этом устройстве.</div>
+    </section>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>EMBER</span><span class="crumb-sep">/</span><strong id="topbar-title">Сцены</strong></div>
+        <div class="topbar-actions">
+          <div class="mode-select-wrap"><span class="mode-indicator">MODE</span><select id="active-mode" aria-label="Режим работы"><option value="roleplay">Roleplay</option><option value="dnd">D&amp;D</option></select></div>
+          <div class="connection-select-wrap"><span class="connection-led" id="connection-led"></span><select id="active-provider" aria-label="Активный API-профиль"><option value="">Нет подключения</option></select></div>
+          <button class="topbar-avatar" id="open-settings" title="Настройки профиля">И</button>
+        </div>
+      </header>
+      <div id="page-content" class="page-content">
+        <div class="loading-state"><div class="loading-mark"></div><span>Загружаем рабочее пространство</span></div>
+      </div>
+    </main>
+
+    <aside class="inspector" id="inspector">
+      <div class="inspector-head"><div><div class="eyebrow">КОНТЕКСТ СЦЕНЫ</div><h3>На столе</h3></div><button class="icon-button inspector-close" id="inspector-close" title="Скрыть панель">×</button></div>
+      <div id="inspector-content" class="inspector-content"></div>
+    </aside>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-stack" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

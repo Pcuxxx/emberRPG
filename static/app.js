@@ -1,0 +1,861 @@
+(() => {
+  'use strict';
+
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const state = {
+    data: null,
+    page: 'chat',
+    currentMode: 'roleplay',
+    memory: null,
+    chatUsage: null,
+    chatId: null,
+    chat: null,
+    messages: [],
+    providerId: '',
+    apiEditId: null,
+    apiDraft: null,
+    sending: false,
+    inspectorVisible: true,
+  };
+
+  const templates = {
+    openai: {
+      name: 'OpenAI', protocol: 'openai', base_url: 'https://api.openai.com/v1',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'bearer', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: true,
+    },
+    openrouter: {
+      name: 'OpenRouter', protocol: 'openai', base_url: 'https://openrouter.ai/api/v1',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'bearer', model: '',
+      headers: { 'HTTP-Referer': 'http://127.0.0.1:8765', 'X-OpenRouter-Title': 'Ember RPG' }, params: {}, enabled: true, stream_usage: false,
+    },
+    deepseek: {
+      name: 'DeepSeek', protocol: 'openai', base_url: 'https://api.deepseek.com',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'bearer', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: true,
+    },
+    anthropic: {
+      name: 'Anthropic', protocol: 'anthropic', base_url: 'https://api.anthropic.com/v1',
+      request_path: '/messages', models_path: '/models', auth_mode: 'x-api-key', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: false,
+    },
+    groq: {
+      name: 'Groq', protocol: 'openai', base_url: 'https://api.groq.com/openai/v1',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'bearer', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: false,
+    },
+    mistral: {
+      name: 'Mistral', protocol: 'openai', base_url: 'https://api.mistral.ai/v1',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'bearer', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: false,
+    },
+    together: {
+      name: 'Together AI', protocol: 'openai', base_url: 'https://api.together.xyz/v1',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'bearer', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: false,
+    },
+    ollama: {
+      name: 'Ollama (local)', protocol: 'openai', base_url: 'http://127.0.0.1:11434/v1',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'none', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: false,
+    },
+    custom: {
+      name: 'Custom endpoint', protocol: 'openai', base_url: 'http://127.0.0.1:1234/v1',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'none', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: false,
+    },
+  };
+
+  async function api(path, options = {}) {
+    const response = await fetch(path, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    });
+    const type = response.headers.get('content-type') || '';
+    const body = type.includes('application/json') ? await response.json() : await response.text();
+    if (!response.ok) {
+      const message = typeof body === 'string' ? body : (body.detail || body.message || `HTTP ${response.status}`);
+      throw new Error(message);
+    }
+    return body;
+  }
+
+  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char]);
+
+  function markdown(value) {
+    const source = esc(value);
+    const blocks = source.split(/\n{2,}/).map((part) => {
+      let html = part
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*(.+?)\*/g, '<em>$1</em>')
+        .replace(/^&gt;\s?(.+)$/gm, '<blockquote>$1</blockquote>')
+        .replace(/\n/g, '<br>');
+      return `<p>${html}</p>`;
+    });
+    return blocks.join('');
+  }
+
+  function toast(message, kind = 'success') {
+    const node = document.createElement('div');
+    node.className = `toast${kind === 'error' ? ' error' : ''}`;
+    node.textContent = message;
+    $('#toast-root').append(node);
+    setTimeout(() => node.remove(), 3900);
+  }
+
+  function setPage(page) {
+    state.page = page;
+    $$('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', item.dataset.page === page));
+    renderTopbar();
+    renderPage();
+  }
+
+  function renderTopbar() {
+    const titles = {
+      chat: state.currentMode === 'dnd' ? 'D&D · Сессии' : 'Roleplay · Сцены', characters: 'Персонажи', campaigns: 'Кампании', lore: 'База знаний',
+      prompts: 'Промты', api: 'Подключения API', settings: 'Настройки',
+    };
+    $('#topbar-title').textContent = titles[state.page] || 'Рабочее пространство';
+    const modeSelect = $('#active-mode');
+    if (modeSelect) modeSelect.value = state.currentMode;
+    const select = $('#active-provider');
+    const providers = state.data?.providers || [];
+    select.innerHTML = `<option value="">${providers.length ? 'Выбрать API' : 'Нет подключения'}</option>` + providers
+      .filter((p) => p.enabled)
+      .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}${p.model ? ` · ${esc(p.model)}` : ''}</option>`).join('');
+    const modeDefault = state.data?.mode_settings?.[state.currentMode]?.provider_id || '';
+    const requested = state.chat?.provider_id || state.providerId || modeDefault;
+    if (requested && providers.some((p) => p.id === requested && p.enabled)) { state.providerId = requested; select.value = requested; }
+    else { const preferred = providers.find((p) => p.enabled && p.id === modeDefault) || providers.find((p) => p.enabled); if (preferred) { state.providerId = preferred.id; select.value = preferred.id; } else { state.providerId = ''; select.value = ''; } }
+    const active = providers.find((p) => p.id === state.providerId);
+    $('#connection-led').classList.toggle('connected', !!(active && active.enabled));
+    $('#api-status-dot').classList.toggle('connected', providers.some((p) => p.enabled));
+  }
+
+  function renderSidebar() {
+    if (!state.data) return;
+    $('#characters-count').textContent = state.data.characters.length;
+    $('#campaigns-count').textContent = state.data.campaigns.length;
+    const search = ($('#scene-search').value || '').trim().toLowerCase();
+    const chats = state.data.chats.filter((chat) => (chat.mode || 'roleplay') === state.currentMode && `${chat.title} ${chat.character_name || ''} ${chat.campaign_name || ''}`.toLowerCase().includes(search));
+    const railTitle = $('#rail-heading-title');
+    if (railTitle) railTitle.textContent = state.currentMode === 'dnd' ? 'Кампании' : 'Сцены';
+    $('#chat-list').innerHTML = chats.length ? chats.map((chat) => `
+      <button class="chat-list-item${chat.id === state.chatId ? ' active' : ''}" data-chat-id="${esc(chat.id)}">
+        <div class="chat-item-title">${esc(chat.title)}</div>
+        <div class="chat-item-sub"><span>${esc(chat.character_name || chat.campaign_name || 'Свободная сцена')}</span></div>
+      </button>`).join('') : `<div class="inspector-empty">${search ? 'Ничего не найдено.' : 'Пока нет сохранённых сцен.'}</div>`;
+  }
+
+  function renderPage() {
+    if (!state.data) return;
+    renderSidebar();
+    const pages = {
+      chat: renderChatPage,
+      characters: renderCharactersPage,
+      campaigns: renderCampaignsPage,
+      lore: renderLorePage,
+      prompts: renderPromptsPage,
+      api: renderApiPage,
+      settings: renderSettingsPage,
+    };
+    (pages[state.page] || renderChatPage)();
+  }
+
+  function currentCharacter() {
+    return state.data.characters.find((item) => item.id === state.chat?.character_id) || null;
+  }
+
+  function currentCampaign() {
+    return state.data.campaigns.find((item) => item.id === state.chat?.campaign_id) || null;
+  }
+
+  function renderChatPage() {
+    const chat = state.chat;
+    const character = currentCharacter();
+    const campaign = currentCampaign();
+    const provider = state.data.providers.find((p) => p.id === state.providerId);
+    $('#page-content').innerHTML = `
+      <section class="chat-page">
+        <div class="chat-heading">
+          <div><h1>${esc(chat?.title || (state.currentMode === 'dnd' ? 'Новая D&D сессия' : 'Новая сцена'))}</h1><p>${esc([character?.subtitle || character?.name, campaign?.name].filter(Boolean).join(' · ') || (state.currentMode === 'dnd' ? 'Dungeon Master · игровая сессия' : 'Свободная ролевая сцена'))}</p></div>
+          <div class="chat-heading-actions">
+            <button class="subtle-button" id="chat-context-button">Контекст сцены</button>
+            <button class="subtle-button" id="chat-delete-button" title="Удалить эту сцену">⋯</button>
+          </div>
+        </div>
+        <div class="message-stream" id="message-stream">
+          ${state.messages.length ? state.messages.map(renderMessage).join('') : `
+            <div class="empty-chat"><div class="empty-emblem">e</div><h2>История начинается здесь</h2>
+              <p>Подключи модель, выбери персонажа или кампанию и начни сцену. История, лор и настройки остаются локально.</p>
+              <div class="empty-actions"><button class="secondary-button" id="empty-api">Настроить API</button><button class="secondary-button" id="empty-character">Создать персонажа</button></div>
+            </div>`}
+        </div>
+        <div class="composer-wrap">
+          <form class="composer-inner" id="composer-form">
+            <textarea id="message-input" rows="2" placeholder="${state.currentMode === 'dnd' ? 'Опиши действие персонажа, задай вопрос мастеру или продолжи приключение…' : 'Опиши действие, задай вопрос или продолжи сцену…'} (Enter — отправить, Shift+Enter — новая строка)"></textarea>
+            <div class="composer-tools">
+              <button type="button" class="tool-button" id="roll-button">⚄ Бросок кубика</button>
+              <button type="button" class="tool-button" id="prompt-preview-button">Промты активны: ${state.data.prompts.filter((p) => p.enabled).length}</button>
+              <span class="composer-hint">${provider ? esc(provider.name) + (provider.model ? ` / ${esc(provider.model)}` : '') : 'API не выбран'}</span>
+              <button class="send-button" type="submit" id="send-button" aria-label="Отправить" ${state.sending ? 'disabled' : ''}>↑</button>
+            </div>
+          </form>
+        </div>
+      </section>`;
+    $('#inspector').style.display = state.inspectorVisible ? '' : 'none';
+    renderInspector();
+    bindChatEvents();
+    const stream = $('#message-stream');
+    if (stream) stream.scrollTop = stream.scrollHeight;
+  }
+
+  function renderMessage(message) {
+    const isUser = message.role === 'user';
+    const name = isUser ? (state.data.settings.user_name || 'Вы') : (message.model === 'Dice roller' ? 'Бросок кубика' : (currentCharacter()?.name || 'Рассказчик'));
+    const avatar = isUser ? (state.data.settings.user_name || 'И').slice(0, 1).toUpperCase() : (currentCharacter()?.name || 'Э').slice(0, 1).toUpperCase();
+    const content = message.content || (message.status === 'streaming' ? '<span class="typing-caret"></span>' : '');
+    return `<article class="message ${isUser ? 'user' : 'assistant'}" data-message-id="${esc(message.id)}">
+      <div class="message-avatar">${esc(avatar)}</div>
+      <div class="message-body"><div class="message-meta"><strong>${esc(name)}</strong><span>${isUser ? 'Игрок' : (message.status === 'failed' ? 'Ошибка' : 'Сцена')}</span><button class="message-copy" data-copy-id="${esc(message.id)}">Копировать</button></div>
+      <div class="message-text">${message.status === 'streaming' && !message.content ? '<span class="typing-caret"></span>' : markdown(content)}</div>
+      ${message.role === 'assistant' && (message.total_tokens || message.estimated_input_tokens) ? `<div class="message-usage">${message.total_tokens ? `${Number(message.input_tokens || 0).toLocaleString('ru-RU')} in · ${Number(message.output_tokens || 0).toLocaleString('ru-RU')} out · ${Number(message.total_tokens).toLocaleString('ru-RU')} tokens · API` : `≈${Number(message.estimated_input_tokens || 0).toLocaleString('ru-RU')} in · ≈${Number(message.estimated_output_tokens || 0).toLocaleString('ru-RU')} out · оценка`}</div>` : ''}
+      ${message.status === 'failed' ? '<div class="message-status">Генерация не завершилась. Проверь API-профиль и попробуй снова.</div>' : ''}</div>
+    </article>`;
+  }
+
+  function renderInspector() {
+    if (!state.chat) {
+      $('#inspector-content').innerHTML = '<div class="inspector-empty">Создай сцену, чтобы увидеть её контекст.</div>';
+      return;
+    }
+    const character = currentCharacter();
+    const campaign = currentCampaign();
+    const provider = state.data.providers.find((p) => p.id === state.providerId);
+    const activeLore = state.data.lore.filter((entry) => entry.enabled).length;
+    $('#inspector-content').innerHTML = `
+      <div class="inspector-block"><div class="inspector-block-label">ПЕРСОНАЖ</div>
+        ${character ? `<div class="inspector-card"><div class="inspector-card-title">${esc(character.name)}</div><div class="inspector-card-sub">${esc(character.subtitle || 'Карточка персонажа')}</div><div class="inspector-text">${esc(character.personality || character.description || 'Описание пока не добавлено.')}</div><button class="inspector-link" id="inspect-character">Открыть карточку ↗</button></div>` : '<div class="inspector-empty">К этой сцене не прикреплён персонаж.<br><button class="inspector-link" id="inspect-add-character">Добавить персонажа +</button></div>'}
+      </div>
+      <div class="inspector-block"><div class="inspector-block-label">МИР И КАМПАНИЯ</div>
+        ${campaign ? `<div class="inspector-card"><div class="inspector-card-title">${esc(campaign.name)}</div><div class="inspector-card-sub">${esc(campaign.system)}</div><div class="inspector-text">${esc(campaign.setting || 'Описание мира не добавлено.')}</div><button class="inspector-link" id="inspect-campaign">Открыть кампанию ↗</button></div>` : '<div class="inspector-empty">Кампанию можно прикрепить при создании сцены.</div>'}
+      </div>
+      <div class="inspector-block"><div class="inspector-block-label">ТЕКУЩАЯ КОНФИГУРАЦИЯ</div>
+        <div class="inspector-card">
+          <div class="context-stat"><span>Модель</span><strong>${esc(provider?.model || 'Не выбрана')}</strong></div>
+          <div class="context-stat"><span>Профиль API</span><strong>${esc(provider?.name || 'Нет')}</strong></div>
+          <div class="context-stat"><span>Активный лор</span><strong>${activeLore} записей</strong></div>
+          <div class="context-stat"><span>Сообщения</span><strong>${state.messages.length}</strong></div>
+        </div>
+      </div>
+      <div class="inspector-block"><div class="inspector-block-label">ПАМЯТЬ СЦЕНЫ</div><div class="inspector-card"><div class="inspector-text">${esc((state.memory?.summary || 'Сводка пока не создана. История сохраняется полностью; в запрос попадает только выбранная часть контекста.').slice(0,420))}</div><div class="context-stat"><span>Сводка</span><strong>${state.memory?.summary ? 'есть' : 'нет'}</strong></div><div class="context-stat"><span>Закреплённые факты</span><strong>${state.memory?.pinned_facts?.length || 0}</strong></div><div class="context-stat"><span>Токены на сводки</span><strong>${Number(state.memory?.summary_usage?.total_tokens || 0).toLocaleString('ru-RU')}</strong></div><button class="inspector-link" id="inspect-memory">Управлять памятью ↗</button></div></div>
+      <div class="inspector-block"><div class="inspector-block-label">УЧЁТ ТОКЕНОВ</div><div class="inspector-card"><div class="context-stat"><span>Вход</span><strong>${Number(state.chatUsage?.input_tokens || 0).toLocaleString('ru-RU')}</strong></div><div class="context-stat"><span>Выход</span><strong>${Number(state.chatUsage?.output_tokens || 0).toLocaleString('ru-RU')}</strong></div><div class="context-stat"><span>Сводки памяти</span><strong>${Number(state.chatUsage?.memory_total_tokens || 0).toLocaleString('ru-RU')}</strong></div><div class="context-stat"><span>Всего с памятью</span><strong>${Number(state.chatUsage?.total_tokens_including_memory || state.chatUsage?.total_tokens || 0).toLocaleString('ru-RU')}</strong></div>${(Number(state.chatUsage?.cost_usd || 0) + Number(state.chatUsage?.memory_cost_usd || 0)) > 0 ? `<div class="context-stat"><span>Стоимость с памятью</span><strong>$${(Number(state.chatUsage.cost_usd || 0) + Number(state.chatUsage.memory_cost_usd || 0)).toFixed(5)}</strong></div>` : ''}</div></div>
+      <div class="inspector-block"><div class="inspector-block-label">ЗАМЕТКА</div><div class="inspector-empty">Лорбук добавляет в контекст только совпавшие записи. Старые реплики ищутся локально по совпадению ключевых слов и возвращаются в запрос небольшими фрагментами.</div></div>`;
+    $('#inspect-character')?.addEventListener('click', () => { setPage('characters'); openCharacterModal(character); });
+    $('#inspect-add-character')?.addEventListener('click', () => { setPage('characters'); openCharacterModal(); });
+    $('#inspect-campaign')?.addEventListener('click', () => { setPage('campaigns'); openCampaignModal(campaign); });
+    $('#inspect-memory')?.addEventListener('click', openMemoryModal);
+  }
+
+  function bindChatEvents() {
+    $('#composer-form')?.addEventListener('submit', (event) => { event.preventDefault(); sendCurrentMessage(); });
+    $('#message-input')?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendCurrentMessage(); }
+    });
+    $('#message-input')?.addEventListener('input', (event) => {
+      event.target.style.height = 'auto';
+      event.target.style.height = `${Math.min(event.target.scrollHeight, 190)}px`;
+    });
+    $('#roll-button')?.addEventListener('click', () => {
+      const expression = prompt('Формула броска', '1d20');
+      if (expression !== null) { $('#message-input').value = `/roll ${expression}`; sendCurrentMessage(); }
+    });
+    $('#prompt-preview-button')?.addEventListener('click', () => { setPage('prompts'); });
+    $('#chat-context-button')?.addEventListener('click', () => {
+      state.inspectorVisible = !state.inspectorVisible;
+      $('#inspector').style.display = state.inspectorVisible ? '' : 'none';
+    });
+    $('#chat-delete-button')?.addEventListener('click', () => {
+      if (confirm('Удалить эту сцену вместе с историей?')) deleteCurrentChat();
+    });
+    $('#empty-api')?.addEventListener('click', () => setPage('api'));
+    $('#empty-character')?.addEventListener('click', () => { setPage('characters'); openCharacterModal(); });
+    $$('[data-copy-id]').forEach((button) => button.addEventListener('click', async () => {
+      const message = state.messages.find((item) => item.id === button.dataset.copyId);
+      if (!message) return;
+      try { await navigator.clipboard.writeText(message.content); toast('Сообщение скопировано.'); }
+      catch { toast('Браузер не разрешил доступ к буферу обмена.', 'error'); }
+    }));
+  }
+
+  async function sendCurrentMessage() {
+    if (state.sending || !state.chatId) return;
+    const input = $('#message-input');
+    const text = (input?.value || '').trim();
+    if (!text) return;
+    if (!state.providerId && !text.toLowerCase().startsWith('/roll')) {
+      toast('Сначала выбери API-профиль в верхней панели.', 'error');
+      setPage('api');
+      return;
+    }
+    state.sending = true;
+    const userMessage = { id: `local-${Date.now()}`, role: 'user', content: text, status: 'complete' };
+    const assistantMessage = { id: `pending-${Date.now()}`, role: 'assistant', content: '', status: 'streaming', model: '' };
+    state.messages.push(userMessage, assistantMessage);
+    input.value = '';
+    input.style.height = 'auto';
+    renderChatPage();
+    $('#send-button').disabled = true;
+    try {
+      const response = await fetch(`/api/chats/${encodeURIComponent(state.chatId)}/send`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text, provider_id: state.providerId || null }),
+      });
+      if (!response.ok) {
+        let error = `HTTP ${response.status}`;
+        try { const body = await response.json(); error = body.detail || error; } catch {}
+        throw new Error(error);
+      }
+      if (!response.body) throw new Error('Потоковый ответ не поддерживается браузером.');
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let generated = '';
+      let streamError = '';
+      let latestUsage = null;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const packets = buffer.split('\n\n');
+        buffer = packets.pop() || '';
+        for (const packet of packets) {
+          const eventLine = packet.split('\n').find((line) => line.startsWith('event:')) || '';
+          const dataLine = packet.split('\n').find((line) => line.startsWith('data:')) || '';
+          if (!dataLine) continue;
+          let payload;
+          try { payload = JSON.parse(dataLine.slice(5).trim()); } catch { continue; }
+          if (eventLine.includes('delta')) {
+            generated += payload.text || '';
+            assistantMessage.content = generated;
+            updateLastAssistant(assistantMessage);
+          } else if (eventLine.includes('usage')) {
+            latestUsage = payload;
+            assistantMessage.usage = payload;
+          } else if (eventLine.includes('meta')) {
+            assistantMessage.model = payload.model || assistantMessage.model;
+          } else if (eventLine.includes('status')) {
+            toast(payload.message || 'Обновление памяти', 'error');
+          } else if (eventLine.includes('error')) {
+            streamError = payload.message || 'Ошибка генерации';
+          }
+        }
+      }
+      if (streamError) throw new Error(streamError);
+      await loadChat(state.chatId, false);
+      await loadBootstrap(false);
+      renderPage();
+    } catch (error) {
+      const local = state.messages.find((item) => item.id === assistantMessage.id);
+      if (local) { local.status = 'failed'; local.content = `Ошибка генерации: ${error.message}`; }
+      renderPage();
+      toast(error.message, 'error');
+    } finally {
+      state.sending = false;
+      const button = $('#send-button');
+      if (button) button.disabled = false;
+    }
+  }
+
+  function updateLastAssistant(message) {
+    const stream = $('#message-stream');
+    const node = stream?.querySelector(`[data-message-id="${CSS.escape(message.id)}"] .message-text`);
+    if (node) {
+      node.innerHTML = markdown(message.content) + '<span class="typing-caret"></span>';
+      stream.scrollTop = stream.scrollHeight;
+    }
+  }
+
+  async function loadChat(chatId, shouldRender = true) {
+    if (!chatId) return;
+    const result = await api(`/api/chats/${encodeURIComponent(chatId)}`);
+    state.chatId = chatId;
+    state.chat = result.chat;
+    state.messages = result.messages;
+    state.memory = result.memory || null;
+    state.chatUsage = result.usage_totals || null;
+    state.currentMode = result.chat.mode || 'roleplay';
+    state.data.prompts = state.data.prompts_by_mode?.[state.currentMode] || [];
+    const modeDefault = state.data.mode_settings?.[state.currentMode]?.provider_id || '';
+    state.providerId = result.chat.provider_id || modeDefault || '';
+    if (shouldRender) renderPage();
+  }
+
+  async function deleteCurrentChat() {
+    if (!state.chatId) return;
+    await api(`/api/chats/${encodeURIComponent(state.chatId)}`, { method: 'DELETE' });
+    state.chatId = null; state.chat = null; state.messages = [];
+    await loadBootstrap(false);
+    if (state.data.chats.length) await loadChat(state.data.chats[0].id, false);
+    else await createDefaultChat();
+    renderPage();
+    toast('Сцена удалена.');
+  }
+
+  async function createDefaultChat(mode = state.currentMode) {
+    const character = mode === 'roleplay' ? (state.data.characters[0] || null) : null;
+    const campaign = mode === 'dnd' ? (state.data.campaigns[0] || null) : null;
+    const modeProvider = state.data.mode_settings?.[mode]?.provider_id || null;
+    const chat = await api('/api/chats', { method: 'POST', body: JSON.stringify({ mode, character_id: character?.id || null, campaign_id: campaign?.id || null, provider_id: modeProvider }) });
+    await loadBootstrap(false);
+    await loadChat(chat.id, false);
+  }
+
+  function openMemoryModal() {
+    if (!state.chatId) return;
+    const memory = state.memory || { summary: '', pinned_facts: [] };
+    openModal('Память этой сцены', `
+      <form id="memory-form">
+        <div class="modal-field"><label>Долгосрочная сводка</label><textarea name="summary" style="min-height:220px">${esc(memory.summary || '')}</textarea><span class="field-note">Краткая непрерывная память о событиях. Полная переписка не удаляется. Можно править вручную.</span></div>
+        <div class="modal-field" style="margin-top:14px"><label>Закреплённые факты · по одному на строку</label><textarea name="pinned_facts" style="min-height:110px">${esc((memory.pinned_facts || []).join('\n'))}</textarea><span class="field-note">Сюда стоит заносить факты, которые нельзя потерять: возраст персонажа, важное обещание, постоянную травму, правила мира.</span></div>
+        <div class="modal-footer"><button type="button" class="secondary-button" id="memory-cancel">Закрыть</button><button type="button" class="secondary-button" id="memory-summarize">Обновить сводку ИИ</button><button type="submit" class="primary-button">Сохранить память</button></div>
+      </form>`, () => {
+      $('#memory-cancel').addEventListener('click', closeModal);
+      $('#memory-form').addEventListener('submit', async (event) => {
+        event.preventDefault(); const form = new FormData(event.currentTarget);
+        try {
+          const result = await api(`/api/chats/${state.chatId}/memory`, { method: 'PUT', body: JSON.stringify({ summary: form.get('summary'), pinned_facts: String(form.get('pinned_facts') || '').split('\n').map(x => x.trim()).filter(Boolean) }) });
+          state.memory = result.memory; closeModal(); renderInspector(); toast('Память сохранена.');
+        } catch (error) { toast(error.message, 'error'); }
+      });
+      $('#memory-summarize').addEventListener('click', async () => {
+        const button = $('#memory-summarize'); button.disabled = true; button.textContent = 'Собираю сводку…';
+        try {
+          const result = await api(`/api/chats/${state.chatId}/memory/summarize`, { method: 'POST' });
+          if (result.result?.ok) { state.memory = result.memory; $('[name="summary"]', $('#memory-form')).value = result.memory.summary; toast(`Сводка обновлена. Обработано сообщений: ${result.result.summarized_messages}.`); }
+          else toast(result.result?.message || 'Сводку не удалось создать.', 'error');
+        } catch (error) { toast(error.message, 'error'); }
+        finally { button.disabled = false; button.textContent = 'Обновить сводку ИИ'; }
+      });
+    });
+  }
+
+  function openModal(title, body, onReady) {
+    $('#modal-root').innerHTML = `<div class="modal-backdrop" id="modal-backdrop"><section class="modal" role="dialog" aria-modal="true"><div class="modal-head"><h2>${esc(title)}</h2><button class="modal-close" id="modal-close" aria-label="Закрыть">×</button></div><div class="modal-body">${body}</div></section></div>`;
+    $('#modal-close').addEventListener('click', closeModal);
+    $('#modal-backdrop').addEventListener('click', (event) => { if (event.target.id === 'modal-backdrop') closeModal(); });
+    if (onReady) onReady();
+    document.addEventListener('keydown', escapeModalOnce);
+  }
+  function escapeModalOnce(event) { if (event.key === 'Escape') { closeModal(); document.removeEventListener('keydown', escapeModalOnce); } }
+  function closeModal() { $('#modal-root').innerHTML = ''; }
+
+  async function openNewSceneModal() {
+    const characters = state.data.characters;
+    const campaigns = state.data.campaigns;
+    const providers = state.data.providers.filter((p) => p.enabled);
+    openModal('Новая сцена', `
+      <form id="new-scene-form">
+        <div class="modal-form-grid">
+          <div class="modal-field full"><label>Режим</label><select name="mode"><option value="roleplay" ${state.currentMode==='roleplay'?'selected':''}>Обычная ролевая игра</option><option value="dnd" ${state.currentMode==='dnd'?'selected':''}>D&amp;D / Dungeon Master</option></select></div>
+          <div class="modal-field full"><label>Название сцены</label><input name="title" placeholder="Например, Встреча у старого моста"></div>
+          <div class="modal-field"><label>Персонаж</label><select name="character_id"><option value="">Без персонажа</option>${characters.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></div>
+          <div class="modal-field"><label>Кампания / мир</label><select name="campaign_id"><option value="">Свободная сцена</option>${campaigns.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></div>
+          <div class="modal-field full"><label>API-профиль</label><select name="provider_id"><option value="">Выбрать позже</option>${providers.map((p) => `<option value="${esc(p.id)}" ${p.id === state.providerId ? 'selected' : ''}>${esc(p.name)} · ${esc(p.model || 'модель не указана')}</option>`).join('')}</select></div>
+        </div>
+        <div class="modal-footer"><button type="button" class="secondary-button" id="new-scene-cancel">Отмена</button><button class="primary-button" type="submit">Создать сцену</button></div>
+      </form>`, () => {
+      $('#new-scene-cancel').addEventListener('click', closeModal);
+      $('#new-scene-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        try {
+          const chat = await api('/api/chats', { method: 'POST', body: JSON.stringify(Object.fromEntries(form.entries())) });
+          closeModal(); await loadBootstrap(false); await loadChat(chat.id); toast('Сцена создана.');
+        } catch (error) { toast(error.message, 'error'); }
+      });
+    });
+  }
+
+  function renderCharactersPage() {
+    $('#inspector').style.display = 'none';
+    $('#page-content').innerHTML = `<div class="page-wrap">
+      <div class="page-title-row"><div><div class="page-kicker">БИБЛИОТЕКА</div><h1 class="page-title">Персонажи</h1><p class="page-description">Карточки персонажей, NPC и игровые персоны. Поля карточки попадут в контекст сцены, когда персонаж будет выбран.</p></div><div style="display:flex;gap:7px;flex-wrap:wrap"><button class="secondary-button" id="import-character">Импорт JSON-карточки</button><button class="primary-button" id="new-character">+ Новый персонаж</button><input id="character-file" type="file" accept=".json,application/json" hidden></div></div>
+      ${state.data.characters.length ? `<div class="card-grid">${state.data.characters.map((c) => `<article class="entity-card" data-edit-character="${esc(c.id)}"><div class="entity-card-top"><div class="entity-monogram">${esc((c.name || 'П').slice(0,1).toUpperCase())}</div><span class="tag">${esc(c.tags?.[0] || 'Персонаж')}</span></div><h3>${esc(c.name)}</h3><div class="entity-subtitle">${esc(c.subtitle || 'Без подзаголовка')}</div><p>${esc(c.description || c.personality || 'Добавь описание, характер и вводную реплику.')}</p><div class="entity-card-foot"><span>${c.tags?.length ? c.tags.map((t) => `#${esc(t)}`).join(' ') : 'Карточка персонажа'}</span><span>Изменить ↗</span></div></article>`).join('')}</div>` : `<div class="empty-library"><strong>Пока нет персонажей</strong>Создай первого персонажа или импортируй карточку JSON.</div>`}
+    </div>`;
+    $('#new-character').addEventListener('click', () => openCharacterModal());
+    $('#import-character').addEventListener('click', () => $('#character-file').click());
+    $('#character-file').addEventListener('change', importCharacterFile);
+    $$('[data-edit-character]').forEach((card) => card.addEventListener('click', () => openCharacterModal(state.data.characters.find((c) => c.id === card.dataset.editCharacter))));
+  }
+
+  function openCharacterModal(character = null) {
+    const c = character || { name: '', subtitle: '', description: '', personality: '', scenario: '', first_message: '', examples: '', tags: [] };
+    openModal(character ? 'Редактировать персонажа' : 'Новый персонаж', `
+      <form id="character-form">
+        <div class="modal-form-grid">
+          <div class="modal-field"><label>Имя *</label><input name="name" required value="${esc(c.name)}" placeholder="Имя персонажа"></div>
+          <div class="modal-field"><label>Роль / короткое описание</label><input name="subtitle" value="${esc(c.subtitle || '')}" placeholder="Например, капитан стражи"></div>
+          <div class="modal-field full"><label>Описание и внешность</label><textarea name="description" placeholder="Кто этот персонаж, как выглядит, откуда родом…">${esc(c.description || '')}</textarea></div>
+          <div class="modal-field full"><label>Характер и манера общения</label><textarea name="personality" placeholder="Черты характера, мотивация, привычки, стиль речи…">${esc(c.personality || '')}</textarea></div>
+          <div class="modal-field full"><label>Сценарий / отношения / текущая ситуация</label><textarea name="scenario" placeholder="В каком контексте персонаж взаимодействует с игроком…">${esc(c.scenario || '')}</textarea></div>
+          <div class="modal-field full"><label>Первое сообщение</label><textarea name="first_message" style="min-height:95px" placeholder="Стартовая реплика персонажа…">${esc(c.first_message || '')}</textarea></div>
+          <div class="modal-field full"><label>Примеры диалогов</label><textarea name="examples" placeholder="<START>\n{{user}}: Пример\n{{char}}: Ответ…">${esc(c.examples || '')}</textarea></div>
+          <div class="modal-field full"><label>Теги через запятую</label><input name="tags" value="${esc((c.tags || []).join(', '))}" placeholder="фэнтези, NPC, спутник"></div>
+        </div>
+        <div class="modal-footer">${character ? '<button type="button" class="danger-button" id="delete-character">Удалить</button>' : ''}<span style="flex:1"></span><button type="button" class="secondary-button" id="character-cancel">Отмена</button><button type="submit" class="primary-button">Сохранить</button></div>
+      </form>`, () => {
+      $('#character-cancel').addEventListener('click', closeModal);
+      $('#character-form').addEventListener('submit', async (event) => {
+        event.preventDefault(); const f = new FormData(event.currentTarget);
+        const payload = Object.fromEntries(f.entries()); payload.id = character?.id || null;
+        payload.tags = String(payload.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
+        try { await api('/api/characters', { method: 'POST', body: JSON.stringify(payload) }); closeModal(); await loadBootstrap(false); renderPage(); toast('Карточка сохранена.'); }
+        catch (error) { toast(error.message, 'error'); }
+      });
+      $('#delete-character')?.addEventListener('click', async () => {
+        if (!confirm(`Удалить персонажа «${character.name}»?`)) return;
+        await api(`/api/characters/${character.id}`, { method: 'DELETE' }); closeModal(); await loadBootstrap(false); renderPage(); toast('Персонаж удалён.');
+      });
+    });
+  }
+
+  async function importCharacterFile(event) {
+    const file = event.target.files?.[0]; if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      await api('/api/characters/import', { method: 'POST', body: JSON.stringify(parsed) });
+      await loadBootstrap(false); renderPage(); toast('Карточка импортирована.');
+    } catch (error) { toast(`Не удалось импортировать JSON: ${error.message}`, 'error'); }
+    event.target.value = '';
+  }
+
+  function renderCampaignsPage() {
+    $('#inspector').style.display = 'none';
+    $('#page-content').innerHTML = `<div class="page-wrap">
+      <div class="page-title-row"><div><div class="page-kicker">МИРЫ И ПРИКЛЮЧЕНИЯ</div><h1 class="page-title">Кампании</h1><p class="page-description">Сюда складываются сеттинг, правила, заметки сессий и важные факты. Кампания подключается к сцене и становится частью системного контекста.</p></div><button class="primary-button" id="new-campaign">+ Новая кампания</button></div>
+      ${state.data.campaigns.length ? `<div class="card-grid">${state.data.campaigns.map((c) => `<article class="entity-card" data-edit-campaign="${esc(c.id)}"><div class="entity-card-top"><div class="entity-monogram">⌖</div><span class="tag">${esc(c.system || 'Своя система')}</span></div><h3>${esc(c.name)}</h3><div class="entity-subtitle">Мир и правила</div><p>${esc(c.setting || c.notes || 'Добавь описание мира, правил и текущего состояния кампании.')}</p><div class="entity-card-foot"><span>${c.notes ? 'Есть заметки' : 'Новая кампания'}</span><span>Изменить ↗</span></div></article>`).join('')}</div>` : `<div class="empty-library"><strong>Кампаний пока нет</strong>Создай мир для D&D или отдельной ролевой истории.</div>`}
+    </div>`;
+    $('#new-campaign').addEventListener('click', () => openCampaignModal());
+    $$('[data-edit-campaign]').forEach((card) => card.addEventListener('click', () => openCampaignModal(state.data.campaigns.find((c) => c.id === card.dataset.editCampaign))));
+  }
+
+  function openCampaignModal(campaign = null) {
+    const c = campaign || { name: '', system: 'D&D 5e', setting: '', rules: '', notes: '' };
+    openModal(campaign ? 'Редактировать кампанию' : 'Новая кампания', `
+      <form id="campaign-form"><div class="modal-form-grid">
+        <div class="modal-field"><label>Название *</label><input name="name" required value="${esc(c.name)}" placeholder="Название мира или кампании"></div>
+        <div class="modal-field"><label>Система</label><input name="system" value="${esc(c.system)}" placeholder="D&D 5e, Pathfinder, Своя система"></div>
+        <div class="modal-field full"><label>Сеттинг и устройство мира</label><textarea name="setting" style="min-height:115px" placeholder="География, фракции, история, магия, важные NPC…">${esc(c.setting || '')}</textarea></div>
+        <div class="modal-field full"><label>Правила и договорённости</label><textarea name="rules" placeholder="Домашние правила, проверки, инициатива, ограничения повествования…">${esc(c.rules || '')}</textarea></div>
+        <div class="modal-field full"><label>Текущие заметки и состояние сессии</label><textarea name="notes" style="min-height:95px" placeholder="Где остановилась группа, активные задания, последствия решений…">${esc(c.notes || '')}</textarea></div>
+      </div><div class="modal-footer">${campaign ? '<button type="button" class="danger-button" id="delete-campaign">Удалить</button>' : ''}<span style="flex:1"></span><button type="button" class="secondary-button" id="campaign-cancel">Отмена</button><button type="submit" class="primary-button">Сохранить</button></div></form>`, () => {
+      $('#campaign-cancel').addEventListener('click', closeModal);
+      $('#campaign-form').addEventListener('submit', async (event) => {
+        event.preventDefault(); const payload = Object.fromEntries(new FormData(event.currentTarget).entries()); payload.id = campaign?.id || null;
+        try { await api('/api/campaigns', { method: 'POST', body: JSON.stringify(payload) }); closeModal(); await loadBootstrap(false); renderPage(); toast('Кампания сохранена.'); }
+        catch (error) { toast(error.message, 'error'); }
+      });
+      $('#delete-campaign')?.addEventListener('click', async () => {
+        if (!confirm(`Удалить кампанию «${campaign.name}»?`)) return;
+        await api(`/api/campaigns/${campaign.id}`, { method: 'DELETE' }); closeModal(); await loadBootstrap(false); renderPage(); toast('Кампания удалена.');
+      });
+    });
+  }
+
+  function renderLorePage() {
+    $('#inspector').style.display = 'none';
+    $('#page-content').innerHTML = `<div class="page-wrap">
+      <div class="page-title-row"><div><div class="page-kicker">ДИНАМИЧЕСКИЙ КОНТЕКСТ</div><h1 class="page-title">База знаний</h1><p class="page-description">Записи лорбука добавляются в запрос, когда ключевые слова встречаются в текущей сцене или недавних сообщениях. Это не просто заметки, а активируемый контекст.</p></div><button class="primary-button" id="new-lore">+ Новая запись</button></div>
+      ${state.data.lore.length ? state.data.lore.map((entry) => `<article class="lore-row"><div><h3>${esc(entry.title)}</h3><div class="lore-keys">${entry.keys.map((key) => `#${esc(key)}`).join('  ') || 'Ключевые слова не заданы'} · приоритет ${entry.priority}${entry.enabled ? '' : ' · выключено'}</div><p>${esc(entry.content)}</p></div><div class="lore-row-actions"><button class="secondary-button" data-edit-lore="${esc(entry.id)}">Изменить</button></div></article>`).join('') : `<div class="empty-library"><strong>База знаний пуста</strong>Добавь локации, NPC, фракции, предметы и правила мира.</div>`}
+    </div>`;
+    $('#new-lore').addEventListener('click', () => openLoreModal());
+    $$('[data-edit-lore]').forEach((button) => button.addEventListener('click', () => openLoreModal(state.data.lore.find((e) => e.id === button.dataset.editLore))));
+  }
+
+  function openLoreModal(entry = null) {
+    const e = entry || { title: '', keys: [], content: '', enabled: true, priority: 50 };
+    openModal(entry ? 'Редактировать запись' : 'Новая запись лорбука', `
+      <form id="lore-form"><div class="modal-form-grid">
+        <div class="modal-field full"><label>Название записи *</label><input name="title" required value="${esc(e.title)}"></div>
+        <div class="modal-field full"><label>Ключевые слова (через запятую)</label><input name="keys" value="${esc(e.keys.join(', '))}" placeholder="таверна, северный тракт, имя персонажа"><span class="field-note">Совпадение без учёта регистра. Несколько слов тоже поддерживаются.</span></div>
+        <div class="modal-field"><label>Приоритет</label><input name="priority" type="number" min="0" max="100" value="${esc(e.priority)}"></div>
+        <div class="modal-field"><label>Состояние</label><select name="enabled"><option value="true" ${e.enabled ? 'selected' : ''}>Включено</option><option value="false" ${!e.enabled ? 'selected' : ''}>Выключено</option></select></div>
+        <div class="modal-field full"><label>Содержимое</label><textarea name="content" style="min-height:145px" placeholder="Факты, которые модель должна учитывать…">${esc(e.content)}</textarea></div>
+      </div><div class="modal-footer">${entry ? '<button type="button" class="danger-button" id="delete-lore">Удалить</button>' : ''}<span style="flex:1"></span><button type="button" class="secondary-button" id="lore-cancel">Отмена</button><button type="submit" class="primary-button">Сохранить</button></div></form>`, () => {
+      $('#lore-cancel').addEventListener('click', closeModal);
+      $('#lore-form').addEventListener('submit', async (event) => {
+        event.preventDefault(); const f = Object.fromEntries(new FormData(event.currentTarget).entries());
+        const payload = { id: entry?.id || null, title: f.title, keys: f.keys.split(',').map((x) => x.trim()).filter(Boolean), priority: Number(f.priority), enabled: f.enabled === 'true', content: f.content };
+        try { await api('/api/lore', { method: 'POST', body: JSON.stringify(payload) }); closeModal(); await loadBootstrap(false); renderPage(); toast('Запись сохранена.'); }
+        catch (error) { toast(error.message, 'error'); }
+      });
+      $('#delete-lore')?.addEventListener('click', async () => {
+        if (!confirm(`Удалить запись «${entry.title}»?`)) return;
+        await api(`/api/lore/${entry.id}`, { method: 'DELETE' }); closeModal(); await loadBootstrap(false); renderPage(); toast('Запись удалена.');
+      });
+    });
+  }
+
+  function renderPromptsPage() {
+    $('#inspector').style.display = 'none';
+    const prompts = [...state.data.prompts].sort((a,b) => a.order_index - b.order_index);
+    $('#page-content').innerHTML = `<div class="page-wrap">
+      <div class="page-title-row"><div><div class="page-kicker">СБОРКА ЗАПРОСА · ${state.currentMode === 'dnd' ? 'D&D' : 'ROLEPLAY'}</div><h1 class="page-title">Prompt studio</h1><p class="page-description">Порядок блоков определяет структуру системного контекста. Настройки и промты хранятся отдельно для каждого режима. Переменные автоматически подставляют данные текущего персонажа, кампании и игрока.</p></div><div style="display:flex;gap:7px"><button class="secondary-button" id="reset-prompts">Сбросить порядок</button><button class="primary-button" id="add-prompt">+ Блок промта</button></div></div>
+      <div class="prompt-stack" id="prompt-stack">${prompts.map((p, index) => `<article class="prompt-card" data-prompt-card="${esc(p.id)}"><div class="prompt-card-head"><input type="checkbox" data-prompt-field="enabled" ${p.enabled ? 'checked' : ''} title="Включить блок"><input type="text" data-prompt-field="name" value="${esc(p.name)}" aria-label="Название блока"><select class="prompt-role" data-prompt-field="role"><option value="system" ${p.role==='system'?'selected':''}>System</option><option value="user" ${p.role==='user'?'selected':''}>User</option><option value="assistant" ${p.role==='assistant'?'selected':''}>Assistant</option></select><div class="prompt-actions"><button type="button" data-prompt-move="up" title="Выше">↑</button><button type="button" data-prompt-move="down" title="Ниже">↓</button><button type="button" data-prompt-remove title="Удалить">×</button></div></div><textarea data-prompt-field="content">${esc(p.content)}</textarea><div class="field-note">Блок ${index + 1} · ${p.enabled ? 'будет добавлен в запрос' : 'отключён'}</div></article>`).join('')}</div>
+      <div class="api-actions"><button class="primary-button" id="save-prompts">Сохранить порядок и промты</button><span class="api-message">Изменения применятся к следующим сообщениям.</span></div>
+      <div class="api-warning">Переменные: <code>{{char}}</code>, <code>{{user}}</code>, <code>{{user_persona}}</code>, <code>{{character_context}}</code>, <code>{{campaign_context}}</code>. Включённые записи лорбука добавляются отдельно по совпадению ключевых слов.</div>
+    </div>`;
+    $('#add-prompt').addEventListener('click', () => {
+      const stack = $('#prompt-stack'); const id = `new-${Date.now()}`;
+      const article = document.createElement('article'); article.className = 'prompt-card'; article.dataset.promptCard = id;
+      article.innerHTML = `<div class="prompt-card-head"><input type="checkbox" data-prompt-field="enabled" checked><input type="text" data-prompt-field="name" value="Новый блок"><select class="prompt-role" data-prompt-field="role"><option value="system">System</option><option value="user">User</option><option value="assistant">Assistant</option></select><div class="prompt-actions"><button type="button" data-prompt-move="up">↑</button><button type="button" data-prompt-move="down">↓</button><button type="button" data-prompt-remove>×</button></div></div><textarea data-prompt-field="content" placeholder="Инструкция для модели…"></textarea>`;
+      stack.append(article); wirePromptCard(article);
+    });
+    $$('#prompt-stack .prompt-card').forEach(wirePromptCard);
+    $('#save-prompts').addEventListener('click', async () => {
+      const payload = $$('#prompt-stack .prompt-card').map((card, index) => ({
+        id: card.dataset.promptCard.startsWith('new-') ? null : card.dataset.promptCard,
+        name: $('[data-prompt-field="name"]', card).value,
+        role: $('[data-prompt-field="role"]', card).value,
+        enabled: $('[data-prompt-field="enabled"]', card).checked,
+        content: $('[data-prompt-field="content"]', card).value,
+        order_index: index,
+      }));
+      try { state.data.prompts = await api(`/api/prompts?mode=${state.currentMode}`, { method: 'POST', body: JSON.stringify(payload) }); state.data.prompts_by_mode[state.currentMode] = state.data.prompts; renderPage(); toast('Промты сохранены.'); }
+      catch (error) { toast(error.message, 'error'); }
+    });
+    $('#reset-prompts').addEventListener('click', async () => {
+      if (!confirm(`Вернуть стандартные промты для режима ${state.currentMode === 'dnd' ? 'D&D' : 'Roleplay'}? Текущие блоки этого режима будут заменены.`)) return;
+      try {
+        state.data.prompts = await api(`/api/prompts/reset?mode=${state.currentMode}`, { method: 'POST' });
+        state.data.prompts_by_mode[state.currentMode] = state.data.prompts;
+        renderPage(); toast('Стандартные промты восстановлены.');
+      } catch (error) { toast(error.message, 'error'); }
+    });
+  }
+
+  function wirePromptCard(card) {
+    card.querySelector('[data-prompt-move="up"]')?.addEventListener('click', () => { const prev = card.previousElementSibling; if (prev) card.parentNode.insertBefore(card, prev); });
+    card.querySelector('[data-prompt-move="down"]')?.addEventListener('click', () => { const next = card.nextElementSibling; if (next) card.parentNode.insertBefore(next, card); });
+    card.querySelector('[data-prompt-remove]')?.addEventListener('click', () => card.remove());
+  }
+
+  function renderApiPage() {
+    $('#inspector').style.display = 'none';
+    const providers = state.data.providers;
+    if (!state.apiEditId && providers.length) state.apiEditId = providers[0].id;
+    let profile = providers.find((p) => p.id === state.apiEditId) || state.apiDraft;
+    if (!profile) profile = { ...templates.custom, id: null };
+    const selected = providers.find((p) => p.id === profile.id);
+    const profileList = providers.map((p) => `<button class="api-profile${p.id === profile.id ? ' active' : ''}" data-api-profile="${esc(p.id)}"><span class="profile-led${p.has_api_key || p.auth_mode === 'none' ? ' keyed' : ''}"></span><span>${esc(p.name)}<small>${esc(p.model || 'Модель не выбрана')}</small></span></button>`).join('');
+    $('#page-content').innerHTML = `<div class="page-wrap">
+      <div class="page-title-row"><div><div class="page-kicker">ПОДКЛЮЧЕНИЕ МОДЕЛЕЙ</div><h1 class="page-title">API connections</h1><p class="page-description">Профили хранят адреса, модели, заголовки и параметры. Секреты остаются на локальном backend и не передаются в интерфейс браузера.</p></div><button class="primary-button" id="add-api-profile">+ Новый профиль</button></div>
+      <div class="api-layout">
+        <aside class="api-list-panel"><div class="api-list-heading">СОХРАНЁННЫЕ ПРОФИЛИ</div>${profileList || '<div class="inspector-empty">Профилей пока нет. Добавь один из шаблонов ниже.</div>'}<div class="api-template-grid"><div class="api-list-heading" style="padding:3px 1px">БЫСТРОЕ ДОБАВЛЕНИЕ</div><button data-api-template="openai">+ OpenAI</button><button data-api-template="openrouter">+ OpenRouter</button><button data-api-template="deepseek">+ DeepSeek</button><button data-api-template="anthropic">+ Anthropic</button><button data-api-template="groq">+ Groq</button><button data-api-template="mistral">+ Mistral</button><button data-api-template="together">+ Together AI</button><button data-api-template="ollama">+ Ollama local</button><button data-api-template="custom">+ OpenAI-compatible / локальный</button></div></aside>
+        <section class="form-panel">
+          <div class="form-panel-header"><div><h3>${esc(profile.name || 'Новый профиль')}</h3><p>${profile.id ? (profile.has_api_key ? 'Секрет сохранён · поле ключа оставь пустым, чтобы не менять его' : 'Профиль сохранён') : 'Новый профиль подключения'}</p></div>${profile.id ? `<button class="danger-button" id="delete-api-profile">Удалить</button>` : ''}</div>
+          <form id="api-profile-form"><div class="form-grid">
+            <div class="field"><label>Название профиля</label><input name="name" required value="${esc(profile.name || '')}" placeholder="Например, OpenRouter main"></div>
+            <div class="field"><label>Тип протокола</label><select name="protocol"><option value="openai" ${profile.protocol==='openai'?'selected':''}>OpenAI-compatible</option><option value="anthropic" ${profile.protocol==='anthropic'?'selected':''}>Anthropic Messages</option></select></div>
+            <div class="field full"><label>Base URL / Endpoint</label><input name="base_url" required value="${esc(profile.base_url || '')}" placeholder="https://api.example.com/v1"><span class="field-note">Укажи базовый адрес. Полный путь запроса задаётся отдельно ниже.</span></div>
+            <div class="field"><label>Путь запроса</label><input name="request_path" value="${esc(profile.request_path || (profile.protocol==='anthropic'?'/messages':'/chat/completions'))}" placeholder="/chat/completions"></div>
+            <div class="field"><label>Путь списка моделей</label><input name="models_path" value="${esc(profile.models_path || '/models')}" placeholder="/models"></div>
+            <div class="field full"><label>Идентификатор модели</label><div style="display:flex;gap:7px"><input name="model" id="api-model-input" list="api-model-list" value="${esc(profile.model || '')}" placeholder="Например: vendor/model-name" style="flex:1"><datalist id="api-model-list"></datalist><button class="secondary-button" type="button" id="fetch-models">Список моделей</button></div><div id="api-model-browser" class="model-browser"></div>${profile.model_metadata ? `<div class="field-note">Кэш метаданных выбранной модели: ${profile.model_metadata.context_length ? `${Number(profile.model_metadata.context_length).toLocaleString('ru-RU')} токенов контекста` : 'контекст неизвестен'}${profile.model_metadata.max_output_tokens ? ` · до ${Number(profile.model_metadata.max_output_tokens).toLocaleString('ru-RU')} выходных токенов` : ''}. Лимиты будут учтены при отправке запроса.</div>` : ''}<span class="field-note">Каталог может дополнительно показать контекст, лимит ответа, цену и поддерживаемые параметры. Если endpoint не поддерживает /models, введи ID вручную.</span></div>
+            <div class="field"><label>Авторизация</label><select name="auth_mode"><option value="bearer" ${profile.auth_mode==='bearer'?'selected':''}>Bearer token</option><option value="x-api-key" ${profile.auth_mode==='x-api-key'?'selected':''}>x-api-key (Anthropic)</option><option value="api-key-header" ${profile.auth_mode==='api-key-header'?'selected':''}>api-key header</option><option value="none" ${profile.auth_mode==='none'?'selected':''}>Без ключа / кастомные заголовки</option></select></div>
+            <div class="field"><label>API key / Secret</label><input name="api_key" type="password" autocomplete="new-password" placeholder="${profile.has_api_key ? 'Сохранён. Пустое поле оставит прежний ключ.' : 'Вставь API-ключ'}"><span class="field-note">Ключ не отображается после сохранения.</span></div>
+            <div class="field full"><label>Дополнительные HTTP-заголовки (JSON)</label><textarea name="headers" spellcheck="false" placeholder='{"HTTP-Referer":"http://127.0.0.1:8765"}'>${esc(JSON.stringify(profile.headers || {}, null, 2))}</textarea><span class="field-note">В значениях можно использовать <code>{{api_key}}</code> и <code>{{model}}</code>. Для заголовков с токенами используй API key + <code>{{api_key}}</code>, не вставляй секрет прямо в JSON.</span></div>
+            <div class="field full check-row"><label><input type="checkbox" name="stream_usage" ${profile.stream_usage !== false ? 'checked' : ''}> Запрашивать token usage в OpenAI-compatible stream</label><span class="field-note">OpenAI и DeepSeek поддерживают usage в streaming. У OpenRouter и Anthropic данные приходят автоматически; для локальных/кастомных endpoint включай только при поддержке.</span></div>
+            <div class="field full"><label>Дополнительные параметры запроса (JSON)</label><textarea name="params" spellcheck="false" placeholder='{"frequency_penalty":0.2,"presence_penalty":0.1}'>${esc(JSON.stringify(profile.params || {}, null, 2))}</textarea><span class="field-note">Параметры будут объединены с messages, model, stream и настройками генерации.</span></div>
+          </div>
+          <div class="api-warning">Кнопка проверки отправляет короткий тестовый запрос выбранной модели. Провайдер может тарифицировать его как обычную генерацию. Проверка не расходует историю текущей сцены.</div>
+          <div class="api-actions"><button type="submit" class="primary-button">Сохранить профиль</button><button type="button" class="secondary-button" id="test-api" ${profile.id ? '' : 'disabled'}>Проверить соединение</button><span class="api-message" id="api-feedback"></span></div>
+          </form>
+        </section>
+      </div>
+    </div>`;
+    $$('[data-api-profile]').forEach((button) => button.addEventListener('click', () => { state.apiEditId = button.dataset.apiProfile; state.apiDraft = null; renderApiPage(); }));
+    $$('[data-api-template]').forEach((button) => button.addEventListener('click', () => {
+      state.apiDraft = { ...templates[button.dataset.apiTemplate], id: null, has_api_key: false };
+      state.apiEditId = null; renderApiPage();
+    }));
+    $('#add-api-profile').addEventListener('click', () => { state.apiDraft = { ...templates.custom, name: 'Новый API', id: null, has_api_key: false }; state.apiEditId = null; renderApiPage(); });
+    $('#api-profile-form').addEventListener('submit', saveApiProfile);
+    $('#test-api')?.addEventListener('click', testApiProfile);
+    $('#fetch-models')?.addEventListener('click', fetchApiModels);
+    $('#delete-api-profile')?.addEventListener('click', async () => {
+      if (!confirm(`Удалить профиль «${profile.name}»?`)) return;
+      await api(`/api/providers/${profile.id}`, { method: 'DELETE' });
+      if (state.providerId === profile.id) state.providerId = '';
+      state.apiEditId = null; await loadBootstrap(false); renderPage(); toast('Профиль удалён.');
+    });
+  }
+
+  async function saveApiProfile(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const parseObject = (value, label) => {
+      try { const parsed = JSON.parse(value || '{}'); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(); return parsed; }
+      catch { throw new Error(`${label}: нужен корректный JSON-объект.`); }
+    };
+    try {
+      const payload = Object.fromEntries(form.entries());
+      payload.stream_usage = form.querySelector('input[name="stream_usage"]').checked;
+      payload.id = state.apiEditId || null;
+      payload.headers = parseObject(payload.headers, 'Заголовки');
+      payload.params = parseObject(payload.params, 'Параметры');
+      if (!payload.api_key) delete payload.api_key;
+      const saved = await api('/api/providers', { method: 'POST', body: JSON.stringify(payload) });
+      state.apiEditId = saved.id; state.apiDraft = null; state.providerId = saved.id;
+      await loadBootstrap(false); renderTopbar(); renderSidebar(); renderPage(); toast('API-профиль сохранён.');
+    } catch (error) { toast(error.message, 'error'); }
+  }
+
+  async function testApiProfile() {
+    const profile = state.data.providers.find((p) => p.id === state.apiEditId);
+    if (!profile) return;
+    const feedback = $('#api-feedback');
+    if (!confirm('Отправить короткий тестовый запрос? Он может тарифицироваться провайдером.')) return;
+    feedback.textContent = 'Проверяем…'; feedback.classList.remove('error');
+    try {
+      const result = await api(`/api/providers/${profile.id}/test`, { method: 'POST' });
+      feedback.textContent = result.message; feedback.classList.toggle('error', !result.ok);
+      toast(result.message, result.ok ? 'success' : 'error');
+    } catch (error) { feedback.textContent = error.message; feedback.classList.add('error'); toast(error.message, 'error'); }
+  }
+
+  async function fetchApiModels() {
+    const feedback = $('#api-feedback');
+    if (!state.apiEditId) { toast('Сначала сохрани профиль.', 'error'); return; }
+    feedback.textContent = 'Запрашиваем каталог…'; feedback.classList.remove('error');
+    try {
+      const result = await api(`/api/providers/${state.apiEditId}/models`);
+      if (!result.ok || !result.models.length) throw new Error(result.message || 'Список моделей пуст. Введи модель вручную.');
+      $('#api-model-list').innerHTML = result.models.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
+      const browser = $('#api-model-browser');
+      if (browser) {
+        const compact = result.models.slice(0, 30);
+        const pricePerMillion = (value) => { const n = Number(value); return Number.isFinite(n) ? `$${(n * 1000000).toFixed(2)}/M` : ''; };
+        browser.innerHTML = compact.map(m => {
+          const price = m.pricing || {};
+          const priceLabel = [pricePerMillion(price.prompt), pricePerMillion(price.completion)].filter(Boolean).join(' in / ');
+          return `<button type="button" class="model-option" data-model-id="${esc(m.id)}"><span><strong>${esc(m.name)}</strong><small>${esc(m.id)}${m.supported_parameters?.length ? ` · ${esc(m.supported_parameters.slice(0, 5).join(', '))}` : ''}</small></span><span class="model-meta">${m.context_length ? `${Number(m.context_length).toLocaleString('ru-RU')} ctx` : ''}${m.max_output_tokens ? ` · ${Number(m.max_output_tokens).toLocaleString('ru-RU')} out` : ''}${priceLabel ? `<br>${esc(priceLabel)}` : ''}</span></button>`;
+        }).join('') + (result.models.length > 30 ? `<div class="field-note">Показаны первые 30 из ${result.models.length}; остальные доступны через подсказки поля.</div>` : '');
+        $$('[data-model-id]', browser).forEach(button => button.addEventListener('click', () => { $('#api-model-input').value = button.dataset.modelId; }));
+      }
+      feedback.textContent = result.message;
+      toast(result.message);
+    } catch (error) { feedback.textContent = error.message; feedback.classList.add('error'); toast(error.message, 'error'); }
+  }
+
+  function renderSettingsPage() {
+    $('#inspector').style.display = 'none';
+    const s = state.data.settings;
+    const makeModePanel = (mode, title, caption) => {
+      const c = state.data.mode_settings?.[mode] || {};
+      const providers = state.data.providers.filter(p => p.enabled);
+      return `<section class="settings-panel mode-settings-panel"><div class="mode-panel-heading"><div><span class="mode-badge">${mode === 'dnd' ? 'D&D' : 'ROLEPLAY'}</span><h3>${title}</h3><p>${caption}</p></div></div><form class="form-grid mode-settings-form" data-mode-settings="${mode}">
+        <div class="field full"><label>Провайдер по умолчанию</label><select name="provider_id"><option value="">Не назначен</option>${providers.map(p => `<option value="${esc(p.id)}" ${c.provider_id===p.id?'selected':''}>${esc(p.name)} · ${esc(p.model || 'модель не выбрана')}</option>`).join('')}</select></div>
+        <div class="field"><label>Temperature</label><input name="temperature" type="number" min="0" max="2" step="0.01" value="${esc(c.temperature ?? (mode==='dnd' ? 0.72 : 0.95))}"></div>
+        <div class="field"><label>Top P</label><input name="top_p" type="number" min="0" max="1" step="0.01" value="${esc(c.top_p ?? 0.95)}"></div>
+        <div class="field"><label>Max output tokens</label><input name="max_tokens" type="number" min="64" max="32000" step="1" value="${esc(c.max_tokens ?? 1800)}"></div>
+        <div class="field"><label>Бюджет контекста</label><input name="context_budget_tokens" type="number" min="2000" max="500000" step="500" value="${esc(c.context_budget_tokens ?? 20000)}"></div>
+        <div class="field"><label>Недавняя история</label><input name="recent_budget_tokens" type="number" min="500" max="100000" step="250" value="${esc(c.recent_budget_tokens ?? 9000)}"></div>
+        <div class="field"><label>Память / сводка</label><input name="memory_budget_tokens" type="number" min="0" max="100000" step="100" value="${esc(c.memory_budget_tokens ?? 1200)}"></div>
+        <div class="field"><label>Поиск старых фрагментов</label><input name="recall_budget_tokens" type="number" min="0" max="100000" step="100" value="${esc(c.recall_budget_tokens ?? 1800)}"></div>
+        <div class="field"><label>Лорбук</label><input name="lore_budget_tokens" type="number" min="0" max="100000" step="100" value="${esc(c.lore_budget_tokens ?? 1600)}"></div>
+        <div class="field"><label>Интервал сводки (сообщения)</label><input name="summary_every" type="number" min="4" max="200" step="1" value="${esc(c.summary_every ?? 16)}"></div>
+        <div class="field"><label>Лимит токенов сводки</label><input name="summary_max_tokens" type="number" min="64" max="4000" step="1" value="${esc(c.summary_max_tokens ?? 650)}"></div>
+        <div class="field full"><label>Модель для памяти (необязательно)</label><select name="memory_provider_id"><option value="">Использовать основной API этой сцены</option>${providers.map(p => `<option value="${esc(p.id)}" ${c.memory_provider_id===p.id?'selected':''}>${esc(p.name)} · ${esc(p.model || '')}</option>`).join('')}</select><span class="field-note">Можно назначить более дешёвую модель для периодического сжатия истории. Это отдельные API-запросы и они тоже могут стоить денег.</span></div>
+        <div class="field full check-row"><label><input type="checkbox" name="auto_summary" ${c.auto_summary !== false ? 'checked' : ''}> Автоматически обновлять долгосрочную сводку</label><span class="field-note">Сводка обновляется пакетами, а не после каждого сообщения. Полная переписка сохраняется.</span></div>
+        <div class="field full"><button class="primary-button" type="submit">Сохранить настройки ${mode === 'dnd' ? 'D&D' : 'Roleplay'}</button></div>
+      </form></section>`;
+    };
+    $('#page-content').innerHTML = `<div class="page-wrap">
+      <div class="page-title-row"><div><div class="page-kicker">РАЗДЕЛЬНЫЕ ПРОФИЛИ РЕЖИМОВ</div><h1 class="page-title">Настройки ИИ</h1><p class="page-description">Roleplay и D&amp;D имеют независимые модели, параметры генерации, бюджеты контекста и настройки памяти. Переключение режима не перезаписывает другой профиль.</p></div></div>
+      <section class="settings-panel global-persona"><h3>Общие сведения об игроке</h3><form id="persona-form" class="form-grid"><div class="field"><label>Имя игрока</label><input name="user_name" value="${esc(s.user_name || 'Игрок')}"></div><div class="field full"><label>Персона / краткое описание игрока</label><textarea name="user_persona" style="min-height:90px">${esc(s.user_persona || '')}</textarea></div><div class="field full"><button class="primary-button" type="submit">Сохранить</button></div></form></section>
+      <div class="mode-settings-grid">${makeModePanel('roleplay','Обычная ролевая игра','Более свободная подача, характеры, эмоции и длинные сцены.')}${makeModePanel('dnd','Dungeons & Dragons','Более сдержанная генерация, точность правил и игровое состояние.')}</div>
+      <div class="api-warning" style="margin-top:15px"><strong>Как работает память.</strong> Полная история остаётся локально. В каждый запрос попадают системные инструкции, краткая сводка, закреплённые факты, несколько старых фрагментов, найденных по ключевым словам и ограниченное окно последних сообщений. Подсчёт контекста до запроса приблизительный; точные цифры берутся из usage API, когда провайдер их возвращает.</div>
+    </div>`;
+    $('#persona-form').addEventListener('submit', (event) => saveSettingsForm(event, ['user_name','user_persona']));
+    $$('.mode-settings-form').forEach(form => form.addEventListener('submit', async (event) => {
+      event.preventDefault(); const mode = form.dataset.modeSettings; const values = {};
+      new FormData(form).forEach((value, key) => { values[key] = value; });
+      values.auto_summary = $('input[name="auto_summary"]', form).checked;
+      try {
+        const config = await api(`/api/mode-settings/${mode}`, { method: 'POST', body: JSON.stringify({ values }) });
+        state.data.mode_settings[mode] = config;
+        toast(`Настройки ${mode === 'dnd' ? 'D&D' : 'Roleplay'} сохранены.`);
+      } catch (error) { toast(error.message, 'error'); }
+    }));
+  }
+
+  async function saveSettingsForm(event, keys) {
+    event.preventDefault(); const form = new FormData(event.currentTarget); const values = {};
+    keys.forEach((key) => { values[key] = form.get(key); });
+    try { state.data.settings = await api('/api/settings', { method: 'POST', body: JSON.stringify({ values }) }); toast('Настройки сохранены.'); }
+    catch (error) { toast(error.message, 'error'); }
+  }
+
+  async function loadBootstrap(render = true) {
+    state.data = await api('/api/bootstrap');
+    state.data.prompts = state.data.prompts_by_mode?.[state.currentMode] || state.data.prompts || [];
+    const modeDefault = state.data.mode_settings?.[state.currentMode]?.provider_id || '';
+    if (!state.providerId || !state.data.providers.some((p) => p.id === state.providerId && p.enabled)) {
+      const enabled = state.data.providers.find((p) => p.id === modeDefault && p.enabled) || state.data.providers.find((p) => p.enabled);
+      state.providerId = enabled?.id || '';
+    }
+    if (render) { renderTopbar(); renderSidebar(); renderPage(); }
+  }
+
+  async function switchMode(mode) {
+    if (!['roleplay', 'dnd'].includes(mode) || mode === state.currentMode) return;
+    state.currentMode = mode;
+    state.data.prompts = state.data.prompts_by_mode?.[mode] || [];
+    state.providerId = state.data.mode_settings?.[mode]?.provider_id || '';
+    const next = state.data.chats.find(chat => (chat.mode || 'roleplay') === mode);
+    if (next) await loadChat(next.id, false);
+    else await createDefaultChat(mode);
+    renderTopbar(); renderSidebar(); renderPage();
+  }
+
+  async function boot() {
+    try {
+      await loadBootstrap(false);
+      if (!state.data.chats.length) await createDefaultChat('roleplay');
+      else await loadChat(state.data.chats[0].id, false);
+      renderTopbar(); renderSidebar(); renderPage();
+    } catch (error) {
+      $('#page-content').innerHTML = `<div class="page-wrap"><div class="empty-library"><strong>Не удалось запустить Ember</strong>${esc(error.message)}<p>Проверь, что локальный сервер запущен. Перезапусти start_windows.bat.</p></div></div>`;
+    }
+  }
+
+  // Global navigation and scene list.
+  $$('.nav-item[data-page]').forEach((button) => button.addEventListener('click', () => setPage(button.dataset.page)));
+  $('#new-scene').addEventListener('click', openNewSceneModal);
+  $('#active-mode').addEventListener('change', async (event) => { switchMode(event.target.value).catch(error => toast(error.message, 'error')); });
+  $('#active-provider').addEventListener('change', async (event) => {
+    state.providerId = event.target.value;
+    if (state.chatId) {
+      try { state.chat = await api(`/api/chats/${state.chatId}`, { method: 'PATCH', body: JSON.stringify({ provider_id: state.providerId || null }) }); }
+      catch (error) { toast(error.message, 'error'); }
+    }
+    renderPage();
+  });
+  $('#chat-list').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-chat-id]');
+    if (!button) return;
+    try { await loadChat(button.dataset.chatId); }
+    catch (error) { toast(error.message, 'error'); }
+  });
+  $('#scene-search').addEventListener('input', renderSidebar);
+  $('#rail-refresh').addEventListener('click', async () => { await loadBootstrap(false); renderSidebar(); toast('Список обновлён.'); });
+  $('#open-settings').addEventListener('click', () => setPage('settings'));
+  $('#inspector-close').addEventListener('click', () => { state.inspectorVisible = false; $('#inspector').style.display = 'none'; });
+
+  boot();
+})();
