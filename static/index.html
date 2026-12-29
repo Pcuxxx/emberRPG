@@ -3,43 +3,45 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#171a1b">
+  <meta name="theme-color" content="#101512">
+  <meta name="color-scheme" content="dark">
   <title>Ember — RPG workspace</title>
   <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/theme-022.css?v=0.2.2">
 </head>
 <body>
   <div class="app-shell" id="app-shell">
     <aside class="sidebar">
       <div class="brand-lockup">
         <div class="brand-mark" aria-hidden="true"><span></span><i></i></div>
-        <div><div class="brand-name">ember</div><div class="brand-subtitle">ROLEPLAY WORKSPACE</div></div>
+        <div><div class="brand-name">ember</div><div class="brand-subtitle">STORY &amp; CAMPAIGN STUDIO</div></div>
       </div>
 
-      <button class="new-scene-button" id="new-scene"><span class="plus">+</span> Новая сцена</button>
+      <button class="new-scene-button" id="new-scene"><span class="plus" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></svg></span><span>Новая сцена</span><kbd>Ctrl K</kbd></button>
 
       <div class="nav-caption">РАБОЧЕЕ ПРОСТРАНСТВО</div>
       <nav class="main-nav" aria-label="Основная навигация">
-        <button class="nav-item active" data-page="chat"><span class="nav-icon">◫</span><span>Сцены</span></button>
-        <button class="nav-item" data-page="characters"><span class="nav-icon">♙</span><span>Персонажи</span><span class="nav-count" id="characters-count">0</span></button>
-        <button class="nav-item" data-page="campaigns"><span class="nav-icon">⌖</span><span>Кампании</span><span class="nav-count" id="campaigns-count">0</span></button>
-        <button class="nav-item" data-page="lore"><span class="nav-icon">▤</span><span>База знаний</span></button>
+        <button class="nav-item active" data-page="chat"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M8 4v16M8 9h12"/></svg></span><span>Сцены</span></button>
+        <button class="nav-item" data-page="characters"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M5.2 20c.5-3.6 2.8-5.5 6.8-5.5s6.3 1.9 6.8 5.5"/></svg></span><span>Персонажи</span><span class="nav-count" id="characters-count">0</span></button>
+        <button class="nav-item" data-page="campaigns"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m14.8 9.2-2 5.6-5.6 2 2-5.6 5.6-2Z"/></svg></span><span>Кампании</span><span class="nav-count" id="campaigns-count">0</span></button>
+        <button class="nav-item" data-page="lore"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4.5h11.5A2.5 2.5 0 0 1 19 7v13H7a2 2 0 0 1-2-2V4.5Z"/><path d="M5 4.5v13A2.5 2.5 0 0 0 7.5 20M9 9h6M9 12.5h6"/></svg></span><span>База знаний</span></button>
       </nav>
 
       <div class="nav-caption prompt-caption">КОНСТРУКТОР</div>
       <nav class="main-nav">
-        <button class="nav-item" data-page="prompts"><span class="nav-icon">≡</span><span>Промты</span></button>
-        <button class="nav-item" data-page="api"><span class="nav-icon">⌘</span><span>Подключения API</span><span class="status-dot" id="api-status-dot"></span></button>
+        <button class="nav-item" data-page="prompts"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/><circle cx="18" cy="18" r="2"/></svg></span><span>Промты</span></button>
+        <button class="nav-item" data-page="api"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="8" height="8" rx="2"/><path d="M8 12H5.5a2 2 0 1 1 2-2V8m8 4h2.5a2 2 0 1 1-2 2v2m-4-8V5.5a2 2 0 1 1 2 2H16m-4 8v2.5a2 2 0 1 1-2-2V16"/></svg></span><span>Подключения API</span><span class="status-dot" id="api-status-dot"></span></button>
       </nav>
 
       <div class="sidebar-bottom">
-        <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span><span>Настройки</span></button>
-        <div class="local-indicator"><span class="local-pulse"></span><span>Работает локально</span><span class="version-label">v0.2.1</span></div>
+        <button class="nav-item" data-page="settings"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.5v2m0 13v2m8.5-8.5h-2m-13 0h-2m14.5-6-1.4 1.4m-9.2 9.2L6 18m12 0-1.4-1.4M6 6l1.4 1.4"/><circle cx="12" cy="12" r="4.2"/></svg></span><span>Настройки</span></button>
+        <div class="local-indicator"><span class="local-pulse"></span><span>Работает локально</span><span class="version-label">v0.2.2</span></div>
       </div>
     </aside>
 
     <section class="library-rail" id="library-rail">
-      <div class="rail-heading"><div><div class="eyebrow">ВАША БИБЛИОТЕКА</div><h2>Сцены</h2></div><button class="icon-button" id="rail-refresh" title="Обновить список">↻</button></div>
-      <div class="rail-search"><span>⌕</span><input id="scene-search" type="search" placeholder="Найти сцену…" autocomplete="off"></div>
+      <div class="rail-heading"><div><div class="eyebrow">ВАША БИБЛИОТЕКА</div><h2 id="rail-heading-title">Сцены</h2></div><button class="icon-button" id="rail-refresh" title="Обновить список" aria-label="Обновить список"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.8-3L3 11m0-5v5h5M4 13a8 8 0 0 0 14.8 3L21 13m0 5v-5h-5"/></svg></button></div>
+      <div class="rail-search"><span aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.5 15.5 4.2 4.2"/></svg></span><input id="scene-search" type="search" placeholder="Найти сцену…" autocomplete="off"></div>
       <div class="rail-section-label">НЕДАВНИЕ</div>
       <div id="chat-list" class="chat-list"></div>
       <div class="rail-footer-note">История хранится на этом устройстве.</div>
@@ -60,7 +62,7 @@
     </main>
 
     <aside class="inspector" id="inspector">
-      <div class="inspector-head"><div><div class="eyebrow">КОНТЕКСТ СЦЕНЫ</div><h3>На столе</h3></div><button class="icon-button inspector-close" id="inspector-close" title="Скрыть панель">×</button></div>
+      <div class="inspector-head"><div><div class="eyebrow">СЦЕНА И ПАМЯТЬ</div><h3>Рабочий контекст</h3></div><button class="icon-button inspector-close" id="inspector-close" title="Скрыть панель">×</button></div>
       <div id="inspector-content" class="inspector-content"></div>
     </aside>
   </div>
