@@ -21,7 +21,7 @@ from security import encrypt_secret
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 
 
 @asynccontextmanager
