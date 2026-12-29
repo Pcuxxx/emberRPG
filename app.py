@@ -21,7 +21,7 @@ from security import encrypt_secret
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 
 @asynccontextmanager
@@ -68,6 +68,12 @@ class CharacterInput(BaseModel):
     id: str | None = None
     name: str
     subtitle: str = ""
+    race: str = ""
+    character_class: str = ""
+    abilities: str = ""
+    backstory: str = ""
+    goals: str = ""
+    equipment: str = ""
     description: str = ""
     personality: str = ""
     scenario: str = ""
@@ -81,6 +87,11 @@ class CampaignInput(BaseModel):
     id: str | None = None
     name: str
     system: str = "Своя система"
+    genre: str = ""
+    tone: str = ""
+    world: str = ""
+    factions: str = ""
+    magic_system: str = ""
     setting: str = ""
     rules: str = ""
     notes: str = ""
@@ -118,7 +129,16 @@ class SendInput(BaseModel):
 
 
 class SettingsInput(BaseModel):
-    values: dict[str, str] = Field(default_factory=dict)
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
+class AIGenerateFieldInput(BaseModel):
+    entity_type: str
+    field: str
+    brief: str = Field(default="", max_length=4000)
+    context: dict[str, Any] = Field(default_factory=dict)
+    provider_id: str | None = None
+    mode: str = "roleplay"
 
 
 class MemoryInput(BaseModel):
@@ -610,6 +630,89 @@ async def provider_models(provider_id: str):
     return result
 
 
+@app.post("/api/ai/generate-field")
+async def generate_field(item: AIGenerateFieldInput):
+    field_prompts = {
+        "character": {
+            "name": "Придумай одно подходящее имя персонажа. Оно должно соответствовать культуре, расе, эпохе и жанру из контекста. Верни только имя, без пояснений.",
+            "subtitle": "Сформулируй короткую роль или титул персонажа длиной до одной строки. Не повторяй имя.",
+            "race": "Определи расу или происхождение персонажа. Кратко опиши вид/народ и культурные особенности, не подменяя это классом.",
+            "character_class": "Подбери класс, профессию или архетип персонажа. Укажи основную специализацию и роль в группе; не повторяй расу.",
+            "description": "Напиши цельное описание персонажа: внешность, возраст (если уместно), заметные детали, одежда и первое впечатление. Не выдумывай способности и биографию вместо описания.",
+            "personality": "Опиши характер и манеру общения: темперамент, мотивацию, привычки, сильные и слабые стороны, речевые особенности. Не описывай внешность.",
+            "abilities": "Составь осмысленный набор уникальных способностей персонажа. Для каждой укажи эффект, ограничения и цену/условие применения. Не придумывай числовую механику, если игровая система не указана.",
+            "backstory": "Напиши биографию персонажа с происхождением, ключевыми событиями, отношениями и одним-двумя незакрытыми вопросами. Сохраняй причинно-следственную связь.",
+            "goals": "Сформулируй цели персонажа: ближайшую цель, долгосрочное стремление и личный конфликт. Сделай их пригодными для развития в сюжете.",
+            "equipment": "Подбери подходящее снаряжение и важные личные вещи. Для каждого необычного предмета кратко укажи назначение; не перегружай список.",
+            "scenario": "Опиши исходную ситуацию персонажа, его текущее положение, отношения с игроком и событие, которое запускает сцену. Не управляй персонажем игрока.",
+            "first_message": "Напиши выразительное первое сообщение для начала ролевой сцены: действие, настроение и реплика персонажа. Не пиши за игрока.",
+            "examples": "Составь 2–3 коротких примера диалога, показывающих характер, голос и поведение персонажа. Используй формат {{user}} и {{char}}.",
+            "tags": "Предложи 3–6 коротких тегов для поиска и фильтрации карточки. Верни теги через запятую.",
+        },
+        "campaign": {
+            "name": "Придумай запоминающееся название мира или кампании, подходящее к жанру и тону. Верни только название.",
+            "system": "Выбери игровую систему или обозначь, что это авторская система. Учитывай жанр и желаемую сложность.",
+            "genre": "Определи жанр и поджанр мира, кратко и без пересказа всего сеттинга.",
+            "tone": "Опиши тон повествования и атмосферу: например, суровый, героический, мрачный, уютный или политический. Уточни, чего следует избегать.",
+            "world": "Создай основу мира: география, эпоха, ключевые регионы, общество и центральная особенность. Не переходи к списку фракций.",
+            "setting": "Создай связное описание сеттинга: предпосылка, центральный конфликт, повседневная жизнь и причины отправиться в приключение.",
+            "factions": "Придумай 3–5 влиятельных фракций. Для каждой укажи цель, ресурсы, методы и отношения с другими; избегай одинаковых мотиваций.",
+            "magic_system": "Опиши систему магии или сверхъестественного: источник, правила, ограничения, цена и редкость. Если магии нет, объясни это.",
+            "rules": "Сформулируй договорённости и правила кампании: стиль игры, отношение к броскам, последствиям, PvP, границам и решениям игрока. Не выдумывай правила конкретной системы, если она не указана.",
+            "notes": "Сделай компактную стартовую сводку кампании: текущая ситуация, известные угрозы, активные задачи и факты, которые нельзя забыть.",
+        },
+    }
+    entity_type = item.entity_type.strip().lower()
+    field = item.field.strip().lower()
+    guidance = field_prompts.get(entity_type, {}).get(field)
+    if not guidance:
+        raise HTTPException(400, "Для этого поля нет отдельного шаблона генерации.")
+    mode = valid_mode(item.mode)
+    config = mode_config(mode)
+    provider_id = item.provider_id or config.get("provider_id")
+    provider = get_provider(provider_id)
+    if not provider or not provider.get("model") or not provider.get("enabled", 1):
+        raise HTTPException(400, "Сначала выбери активный API-профиль с моделью.")
+    context = {}
+    for key, value in list(item.context.items())[:24]:
+        if isinstance(value, (str, int, float, bool)):
+            context[str(key)[:80]] = str(value)[:3500]
+    user_payload = {
+        "requested_field": field,
+        "specific_request": item.brief.strip()[:4000],
+        "existing_card_context": context,
+    }
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "Ты опытный автор персонажей и игровых миров. Работаешь над одним конкретным полем карточки. "
+                "Не заполняй соседние поля, не объясняй ход работы и не добавляй вступления. "
+                "Учитывай контекст как факты проекта, не меняй уже заданные элементы без прямой просьбы. "
+                "Пиши по-русски, если пользователь явно не попросил другой язык. "
+                "Верни только готовое содержимое поля.\n\nЗАДАЧА ПОЛЯ: " + guidance
+            ),
+        },
+        {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+    ]
+    try:
+        result = await complete_text(
+            provider,
+            messages,
+            {
+                "temperature": float(config.get("temperature", 0.8)),
+                "top_p": float(config.get("top_p", 0.92)),
+                "max_tokens": 180 if field in {"name", "subtitle", "race", "character_class", "genre", "tone", "system"} else 1100,
+            },
+        )
+    except Exception as exc:
+        raise HTTPException(502, f"Не удалось сгенерировать поле: {str(exc)[:500]}") from exc
+    generated = str(result.get("text") or "").strip()
+    if not generated:
+        raise HTTPException(502, "Модель вернула пустой результат.")
+    return {"text": generated[:24000], "model": result.get("model") or provider.get("model"), "usage": result.get("usage") or {}}
+
+
 @app.post("/api/characters")
 def save_character(item: CharacterInput):
     now = utc_now()
@@ -617,14 +720,23 @@ def save_character(item: CharacterInput):
     existing = one_row("SELECT created_at FROM characters WHERE id=?", (cid,))
     with db() as conn:
         conn.execute(
-            """INSERT INTO characters(id,name,subtitle,description,personality,scenario,first_message,examples,tags_json,avatar,created_at,updated_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-               ON CONFLICT(id) DO UPDATE SET name=excluded.name,subtitle=excluded.subtitle,description=excluded.description,
-                 personality=excluded.personality,scenario=excluded.scenario,first_message=excluded.first_message,
-                 examples=excluded.examples,tags_json=excluded.tags_json,avatar=excluded.avatar,updated_at=excluded.updated_at""",
-            (cid, item.name.strip() or "Безымянный", item.subtitle, item.description, item.personality,
-             item.scenario, item.first_message, item.examples, json.dumps(item.tags, ensure_ascii=False),
-             item.avatar, existing["created_at"] if existing else now, now),
+            """INSERT INTO characters(
+                   id,name,subtitle,race,character_class,abilities,backstory,goals,equipment,
+                   description,personality,scenario,first_message,examples,tags_json,avatar,created_at,updated_at
+               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(id) DO UPDATE SET
+                 name=excluded.name,subtitle=excluded.subtitle,race=excluded.race,
+                 character_class=excluded.character_class,abilities=excluded.abilities,
+                 backstory=excluded.backstory,goals=excluded.goals,equipment=excluded.equipment,
+                 description=excluded.description,personality=excluded.personality,
+                 scenario=excluded.scenario,first_message=excluded.first_message,
+                 examples=excluded.examples,tags_json=excluded.tags_json,avatar=excluded.avatar,
+                 updated_at=excluded.updated_at""",
+            (cid, item.name.strip() or "Безымянный", item.subtitle, item.race, item.character_class,
+             item.abilities, item.backstory, item.goals, item.equipment, item.description,
+             item.personality, item.scenario, item.first_message, item.examples,
+             json.dumps(item.tags, ensure_ascii=False), item.avatar,
+             existing["created_at"] if existing else now, now),
         )
     return safe_character(one_row("SELECT * FROM characters WHERE id=?", (cid,)))
 
@@ -641,9 +753,13 @@ def import_character(payload: dict[str, Any]):
     data = payload.get("data") if payload.get("spec") == "chara_card_v2" and isinstance(payload.get("data"), dict) else payload
     character = CharacterInput(
         name=str(data.get("name") or "Imported character"),
-        subtitle=str(data.get("creator_notes", "")), description=str(data.get("description", "")),
-        personality=str(data.get("personality", "")), scenario=str(data.get("scenario", "")),
-        first_message=str(data.get("first_mes", "")), examples=str(data.get("mes_example", "")),
+        subtitle=str(data.get("creator_notes", "")),
+        race=str(data.get("race", "")), character_class=str(data.get("character_class", data.get("class", ""))),
+        abilities=str(data.get("abilities", "")), backstory=str(data.get("backstory", "")),
+        goals=str(data.get("goals", "")), equipment=str(data.get("equipment", "")),
+        description=str(data.get("description", "")), personality=str(data.get("personality", "")),
+        scenario=str(data.get("scenario", "")), first_message=str(data.get("first_mes", "")),
+        examples=str(data.get("mes_example", "")),
         tags=data.get("tags", []) if isinstance(data.get("tags", []), list) else [],
     )
     return save_character(character)
@@ -658,6 +774,9 @@ def export_character(character_id: str):
         "name": character["name"], "description": character["description"], "personality": character["personality"],
         "scenario": character["scenario"], "first_mes": character["first_message"], "mes_example": character["examples"],
         "creator_notes": character["subtitle"], "tags": character["tags"],
+        "race": character.get("race", ""), "character_class": character.get("character_class", ""),
+        "abilities": character.get("abilities", ""), "backstory": character.get("backstory", ""),
+        "goals": character.get("goals", ""), "equipment": character.get("equipment", ""),
     }
     return {"spec": "chara_card_v2", "spec_version": "2.0", "data": data}
 
@@ -669,10 +788,15 @@ def save_campaign(item: CampaignInput):
     existing = one_row("SELECT created_at FROM campaigns WHERE id=?", (cid,))
     with db() as conn:
         conn.execute(
-            """INSERT INTO campaigns(id,name,system,setting,rules,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)
-               ON CONFLICT(id) DO UPDATE SET name=excluded.name,system=excluded.system,setting=excluded.setting,
-                 rules=excluded.rules,notes=excluded.notes,updated_at=excluded.updated_at""",
-            (cid, item.name.strip() or "Новая кампания", item.system, item.setting, item.rules, item.notes,
+            """INSERT INTO campaigns(
+                   id,name,system,genre,tone,world,factions,magic_system,setting,rules,notes,created_at,updated_at
+               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(id) DO UPDATE SET
+                 name=excluded.name,system=excluded.system,genre=excluded.genre,tone=excluded.tone,
+                 world=excluded.world,factions=excluded.factions,magic_system=excluded.magic_system,
+                 setting=excluded.setting,rules=excluded.rules,notes=excluded.notes,updated_at=excluded.updated_at""",
+            (cid, item.name.strip() or "Новая кампания", item.system, item.genre, item.tone, item.world,
+             item.factions, item.magic_system, item.setting, item.rules, item.notes,
              existing["created_at"] if existing else now, now),
         )
     return one_row("SELECT * FROM campaigns WHERE id=?", (cid,))
@@ -748,14 +872,24 @@ def delete_lore(lore_id: str):
 
 @app.post("/api/settings")
 def save_settings(item: SettingsInput):
-    allowed = {"user_name", "user_persona", "theme"}
+    allowed = {"user_name", "user_persona", "theme", "auto_translate", "translation_language"}
+    languages = {"Русский", "English", "Čeština", "Українська", "Polski", "Deutsch", "Français", "Español", "Italiano", "Português", "日本語", "中文", "한국어"}
     with db() as conn:
         for key, value in item.values.items():
-            if key in allowed:
-                conn.execute(
-                    "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                    (key, str(value)),
-                )
+            if key not in allowed:
+                continue
+            if key == "auto_translate":
+                value = "true" if value is True or str(value).strip().lower() in {"true", "1", "on", "yes"} else "false"
+            elif key == "translation_language":
+                value = str(value or "Русский").strip()
+                if value not in languages:
+                    raise HTTPException(400, "Выбран неподдерживаемый язык перевода.")
+            else:
+                value = str(value or "")[:4000]
+            conn.execute(
+                "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, str(value)),
+            )
     return setting_map()
 
 
@@ -964,6 +1098,50 @@ async def send_message(chat_id: str, item: SendInput):
                     actual_model = str(event.get("model") or actual_model)
                     yield f"event: meta\ndata: {json.dumps({'model': actual_model}, ensure_ascii=False)}\n\n"
             full_text = "".join(chunks).strip()
+            original_text = full_text
+            did_translate = False
+            settings = setting_map()
+            translation_language = settings.get("translation_language", "Русский")
+            if settings.get("auto_translate", "false").strip().lower() == "true" and full_text:
+                yield f"event: translation_start\ndata: {json.dumps({'message': f'Перевожу ответ на {translation_language}…'}, ensure_ascii=False)}\n\n"
+                try:
+                    translated = await complete_text(
+                        provider,
+                        [
+                            {
+                                "role": "system",
+                                "content": (
+                                    f"Ты профессиональный переводчик. Переведи весь текст на {translation_language}. "
+                                    "Сохраняй смысл, стиль персонажей, имена собственные, факты, разметку Markdown и порядок абзацев. "
+                                    "Не сокращай, не пересказывай и не добавляй комментарии. Кодовые блоки, inline code, URL, "
+                                    "переменные в фигурных скобках и технические идентификаторы оставляй без изменений. "
+                                    "Верни только полный перевод."
+                                ),
+                            },
+                            {"role": "user", "content": full_text},
+                        ],
+                        {
+                            "temperature": 0.15,
+                            "top_p": 1.0,
+                            "max_tokens": min(32000, max(1200, int(config.get("max_tokens", 1800)) * 2)),
+                        },
+                    )
+                    translated_text = str(translated.get("text") or "").strip()
+                    if translated_text:
+                        full_text = translated_text
+                        did_translate = full_text != original_text
+                        translation_usage = translated.get("usage") or {}
+                        if translation_usage:
+                            usage = usage or {}
+                            for key in ("input_tokens", "output_tokens", "total_tokens", "cached_tokens", "reasoning_tokens"):
+                                if translation_usage.get(key) is not None:
+                                    usage[key] = int(usage.get(key) or 0) + int(translation_usage.get(key) or 0)
+                            if translation_usage.get("cost_usd") is not None:
+                                usage["cost_usd"] = float(usage.get("cost_usd") or 0) + float(translation_usage["cost_usd"])
+                        if did_translate:
+                            yield f"event: translation\ndata: {json.dumps({'text': full_text, 'language': translation_language}, ensure_ascii=False)}\n\n"
+                except Exception as translation_error:
+                    yield f"event: translation_error\ndata: {json.dumps({'message': f'Не удалось перевести ответ: {str(translation_error)[:300]}'}, ensure_ascii=False)}\n\n"
             duration_ms = int((time.perf_counter() - started) * 1000)
             usage = usage or {}
             input_tokens = usage.get("input_tokens")
@@ -974,8 +1152,8 @@ async def send_message(chat_id: str, item: SendInput):
             estimated_output = max(1, (len(full_text.encode("utf-8")) + 11) // 12) if not usage and full_text else None
             with db() as conn:
                 conn.execute(
-                    """UPDATE messages SET content=?,status='complete',model=?,input_tokens=?,output_tokens=?,total_tokens=?,cached_tokens=?,reasoning_tokens=?,cost_usd=?,duration_ms=?,usage_json=?,estimated_input_tokens=?,estimated_output_tokens=? WHERE id=?""",
-                    (full_text, actual_model, input_tokens, output_tokens, total_tokens, usage.get("cached_tokens"), usage.get("reasoning_tokens"), cost_usd, duration_ms, json.dumps(usage, ensure_ascii=False), estimated_input, estimated_output, assistant_id),
+                    """UPDATE messages SET content=?,original_content=?,status='complete',model=?,input_tokens=?,output_tokens=?,total_tokens=?,cached_tokens=?,reasoning_tokens=?,cost_usd=?,duration_ms=?,usage_json=?,estimated_input_tokens=?,estimated_output_tokens=? WHERE id=?""",
+                    (full_text, original_text if did_translate else "", actual_model, input_tokens, output_tokens, total_tokens, usage.get("cached_tokens"), usage.get("reasoning_tokens"), cost_usd, duration_ms, json.dumps(usage, ensure_ascii=False), estimated_input, estimated_output, assistant_id),
                 )
                 conn.execute("UPDATE chats SET updated_at=? WHERE id=?", (utc_now(), chat_id))
             done = {
@@ -983,6 +1161,8 @@ async def send_message(chat_id: str, item: SendInput):
                 "duration_ms": duration_ms, "context": context_metrics,
                 "estimated_input_tokens": context_metrics.get("estimated_input_tokens"),
                 "usage_available": bool(usage),
+                "translated": did_translate,
+                "translation_language": translation_language if did_translate else "",
             }
             yield f"event: done\ndata: {json.dumps(done, ensure_ascii=False)}\n\n"
         except Exception as exc:

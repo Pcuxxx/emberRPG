@@ -199,13 +199,13 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.3.0")
+        self.assertEqual(response.json()["version"], "0.4.0")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("STORY &amp; CAMPAIGN STUDIO", response.text)
-        self.assertIn("v0.3.0", response.text)
+        self.assertIn("v0.4.0", response.text)
 
     def test_roleplay_and_dnd_chats_use_separate_modes(self):
         roleplay = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Scene"})
@@ -312,3 +312,152 @@ class ExtendedSettingsTests(TemporaryDatabaseCase):
             })
             self.assertEqual(good.status_code, 200)
             self.assertTrue(any("Adults only" in item["name"] for item in good.json()))
+
+
+class Ember040WorldbuilderTests(TemporaryDatabaseCase):
+    def test_legacy_demo_records_are_removed_without_touching_user_records(self):
+        now = database.utc_now()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO characters(id,name,created_at,updated_at) VALUES(?,?,?,?)",
+                ("demo-character", "Old demo", now, now),
+            )
+            conn.execute(
+                "INSERT INTO campaigns(id,name,created_at,updated_at) VALUES(?,?,?,?)",
+                ("demo-campaign", "Old demo world", now, now),
+            )
+            conn.execute(
+                "INSERT INTO characters(id,name,created_at,updated_at) VALUES(?,?,?,?)",
+                ("my-character", "My character", now, now),
+            )
+        database.init_db()
+        with database.db() as conn:
+            self.assertIsNone(conn.execute("SELECT id FROM characters WHERE id='demo-character'").fetchone())
+            self.assertIsNone(conn.execute("SELECT id FROM campaigns WHERE id='demo-campaign'").fetchone())
+            self.assertIsNotNone(conn.execute("SELECT id FROM characters WHERE id='my-character'").fetchone())
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM lore_entries WHERE id='demo-lore-bridge'").fetchone()[0], 0)
+
+    def test_character_and_world_fields_are_saved(self):
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            character = client.post("/api/characters", json={
+                "name": "Mira", "race": "Полуэльф", "character_class": "Следопыт",
+                "abilities": "Чтение следов; метка цели", "backstory": "Выросла на границе.",
+                "goals": "Найти пропавший отряд.", "equipment": "Старый компас.",
+                "description": "Серый плащ и короткий лук.",
+            })
+            self.assertEqual(character.status_code, 200, character.text)
+            self.assertEqual(character.json()["race"], "Полуэльф")
+            self.assertEqual(character.json()["character_class"], "Следопыт")
+            self.assertIn("метка цели", character.json()["abilities"])
+            campaign = client.post("/api/campaigns", json={
+                "name": "Соль и пепел", "system": "Собственная система", "genre": "Мрачное фэнтези",
+                "tone": "Мрачный, но не безнадёжный", "world": "Острова после катастрофы.",
+                "factions": "Торговый союз; орден навигаторов.", "magic_system": "Магия зависит от памяти.",
+                "setting": "Морские города спорят за древние маяки.", "rules": "Броски открытые.",
+            })
+            self.assertEqual(campaign.status_code, 200, campaign.text)
+            self.assertEqual(campaign.json()["genre"], "Мрачное фэнтези")
+            self.assertIn("маяки", campaign.json()["setting"])
+            self.assertIn("орден навигаторов", campaign.json()["factions"])
+
+    def test_field_generator_uses_different_instructions_for_each_field(self):
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            provider = client.post("/api/providers", json={
+                "name": "Mock writer", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
+                "model": "mock-model", "auth_mode": "none",
+            }).json()
+            captured = []
+
+            async def fake_complete_text(_provider, messages, _generation):
+                captured.append(messages[0]["content"])
+                return {"text": "Поле заполнено.", "model": "mock-model", "usage": {}}
+
+            with patch("app.complete_text", fake_complete_text):
+                abilities = client.post("/api/ai/generate-field", json={
+                    "entity_type": "character", "field": "abilities", "provider_id": provider["id"],
+                    "mode": "roleplay", "brief": "Без магии, только навыки следопыта.",
+                    "context": {"name": "Мира", "race": "Полуэльф"},
+                })
+                backstory = client.post("/api/ai/generate-field", json={
+                    "entity_type": "character", "field": "backstory", "provider_id": provider["id"],
+                    "mode": "roleplay", "brief": "Связать её с пропавшим отрядом.",
+                    "context": {"name": "Мира", "race": "Полуэльф"},
+                })
+            self.assertEqual(abilities.status_code, 200, abilities.text)
+            self.assertEqual(backstory.status_code, 200, backstory.text)
+            self.assertEqual(abilities.json()["text"], "Поле заполнено.")
+            self.assertNotEqual(captured[0], captured[1])
+            self.assertIn("способностей", captured[0].lower())
+            self.assertIn("биографию", captured[1].lower())
+
+    def test_auto_translation_keeps_original_and_combines_usage(self):
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            provider = client.post("/api/providers", json={
+                "name": "Mock translator", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
+                "model": "mock-model", "auth_mode": "none", "stream_usage": False,
+            }).json()
+            client.post("/api/mode-settings/roleplay", json={"values": {
+                "provider_id": provider["id"], "auto_summary": False, "max_tokens": 400,
+            }})
+            client.post("/api/settings", json={"values": {
+                "auto_translate": True, "translation_language": "English",
+            }})
+            chat = client.post("/api/chats", json={"mode": "roleplay", "title": "Translation test"}).json()
+
+            async def fake_stream(_provider, _messages, _generation):
+                yield {"type": "delta", "text": "Оригинальный ответ."}
+                yield {"type": "usage", "usage": {
+                    "input_tokens": 10, "output_tokens": 5, "total_tokens": 15, "cost_usd": 0.0001,
+                }}
+
+            async def fake_translate(_provider, messages, _generation):
+                self.assertIn("English", messages[0]["content"])
+                return {"text": "Translated answer.", "model": "mock-model", "usage": {
+                    "input_tokens": 20, "output_tokens": 6, "total_tokens": 26, "cost_usd": 0.0002,
+                }}
+
+            with patch("app.stream_completion_events", fake_stream), patch("app.complete_text", fake_translate):
+                response = client.post(f"/api/chats/{chat['id']}/send", json={"message": "Начни сцену."})
+
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIn("event: translation", response.text)
+            self.assertIn("Translated answer.", response.text)
+            saved = client.get(f"/api/chats/{chat['id']}").json()
+            assistant = [message for message in saved["messages"] if message["role"] == "assistant"][-1]
+            self.assertEqual(assistant["content"], "Translated answer.")
+            self.assertEqual(assistant["original_content"], "Оригинальный ответ.")
+            self.assertEqual(assistant["input_tokens"], 30)
+            self.assertEqual(assistant["output_tokens"], 11)
+            self.assertEqual(assistant["total_tokens"], 41)
+            self.assertAlmostEqual(assistant["cost_usd"], 0.0003)
+
+
+    def test_new_character_and_world_fields_reach_model_context(self):
+        character_messages, _ = build_context(
+            chat_id="context-character-test", mode="roleplay",
+            character={
+                "name": "Мира", "race": "Полуэльф", "character_class": "Следопыт",
+                "abilities": "Читает следы", "backstory": "Выросла на границе",
+                "goals": "Найти отряд", "equipment": "Старый компас",
+            },
+            campaign=None, current_message="Продолжим сцену.",
+            global_settings={}, mode_settings={},
+        )
+        character_text = "\n".join(message["content"] for message in character_messages)
+        for expected in ("Полуэльф", "Следопыт", "Читает следы", "Выросла на границе", "Старый компас"):
+            self.assertIn(expected, character_text)
+
+        campaign_messages, _ = build_context(
+            chat_id="context-campaign-test", mode="dnd", character=None,
+            campaign={
+                "name": "Соль и пепел", "system": "Собственная система", "genre": "Мрачное фэнтези",
+                "tone": "Мрачный, но не безнадёжный", "world": "Архипелаг после катастрофы",
+                "factions": "Орден навигаторов", "magic_system": "Магия зависит от памяти",
+                "setting": "Города борются за маяки", "rules": "Броски открытые",
+            },
+            current_message="Начинаем приключение.",
+            global_settings={}, mode_settings={},
+        )
+        campaign_text = "\n".join(message["content"] for message in campaign_messages)
+        for expected in ("Архипелаг после катастрофы", "Орден навигаторов", "Магия зависит от памяти", "Мрачное фэнтези"):
+            self.assertIn(expected, campaign_text)

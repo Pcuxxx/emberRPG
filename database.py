@@ -284,6 +284,12 @@ def init_db() -> None:
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 subtitle TEXT NOT NULL DEFAULT '',
+                race TEXT NOT NULL DEFAULT '',
+                character_class TEXT NOT NULL DEFAULT '',
+                abilities TEXT NOT NULL DEFAULT '',
+                backstory TEXT NOT NULL DEFAULT '',
+                goals TEXT NOT NULL DEFAULT '',
+                equipment TEXT NOT NULL DEFAULT '',
                 description TEXT NOT NULL DEFAULT '',
                 personality TEXT NOT NULL DEFAULT '',
                 scenario TEXT NOT NULL DEFAULT '',
@@ -298,6 +304,11 @@ def init_db() -> None:
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 system TEXT NOT NULL DEFAULT 'Своя система',
+                genre TEXT NOT NULL DEFAULT '',
+                tone TEXT NOT NULL DEFAULT '',
+                world TEXT NOT NULL DEFAULT '',
+                factions TEXT NOT NULL DEFAULT '',
+                magic_system TEXT NOT NULL DEFAULT '',
                 setting TEXT NOT NULL DEFAULT '',
                 rules TEXT NOT NULL DEFAULT '',
                 notes TEXT NOT NULL DEFAULT '',
@@ -324,6 +335,7 @@ def init_db() -> None:
                 content TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'complete',
                 model TEXT NOT NULL DEFAULT '',
+                original_content TEXT NOT NULL DEFAULT '',
                 input_tokens INTEGER,
                 output_tokens INTEGER,
                 created_at TEXT NOT NULL,
@@ -413,6 +425,24 @@ def init_db() -> None:
             pass
 
         _ensure_column(conn, "providers", "stream_usage", "INTEGER NOT NULL DEFAULT 1")
+        for column, declaration in (
+            ("race", "TEXT NOT NULL DEFAULT ''"),
+            ("character_class", "TEXT NOT NULL DEFAULT ''"),
+            ("abilities", "TEXT NOT NULL DEFAULT ''"),
+            ("backstory", "TEXT NOT NULL DEFAULT ''"),
+            ("goals", "TEXT NOT NULL DEFAULT ''"),
+            ("equipment", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            _ensure_column(conn, "characters", column, declaration)
+        for column, declaration in (
+            ("genre", "TEXT NOT NULL DEFAULT ''"),
+            ("tone", "TEXT NOT NULL DEFAULT ''"),
+            ("world", "TEXT NOT NULL DEFAULT ''"),
+            ("factions", "TEXT NOT NULL DEFAULT ''"),
+            ("magic_system", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            _ensure_column(conn, "campaigns", column, declaration)
+        _ensure_column(conn, "messages", "original_content", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "chats", "mode", "TEXT NOT NULL DEFAULT 'roleplay'")
         _ensure_column(conn, "prompt_blocks", "mode", "TEXT NOT NULL DEFAULT 'roleplay'")
         _ensure_column(conn, "chat_memory", "summary_usage_json", "TEXT NOT NULL DEFAULT '{}'")
@@ -443,11 +473,16 @@ def init_db() -> None:
             )
 
         if conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0:
-            initial = {"user_name": "Игрок", "user_persona": "", "theme": "dark"}
+            initial = {
+                "user_name": "Игрок", "user_persona": "", "theme": "dark",
+                "auto_translate": "false", "translation_language": "Русский",
+            }
             conn.executemany("INSERT INTO settings(key,value) VALUES(?,?)", initial.items())
         else:
             conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('user_name','Игрок')")
             conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('user_persona','')")
+            conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('auto_translate','false')")
+            conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('translation_language','Русский')")
 
         # Seed prompt packs once per schema prompt version. Missing defaults are added
         # without touching user-edited blocks or re-adding blocks deliberately removed later.
@@ -473,36 +508,8 @@ def init_db() -> None:
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value"
             )
 
-        if conn.execute("SELECT COUNT(*) FROM campaigns").fetchone()[0] == 0:
-            conn.execute(
-                "INSERT INTO campaigns(id,name,system,setting,rules,notes,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
-                (
-                    "demo-campaign", "Пепельные земли", "D&D 5e / свободная игра",
-                    "Пограничные княжества после долгой зимы. Старые дороги снова открываются, но вместе с торговцами возвращаются вещи, которым лучше было оставаться под землёй.",
-                    "Важные броски проверяются игроком или командой /roll. Не подменяй результат броска и не меняй установленные правила без согласования.",
-                    "Начало кампании: трактир у старого моста. Владелец ищет людей, готовых проверить, почему каждую ночь на мосту слышны шаги.",
-                    utc_now(), utc_now(),
-                ),
-            )
-        if conn.execute("SELECT COUNT(*) FROM characters").fetchone()[0] == 0:
-            conn.execute(
-                "INSERT INTO characters(id,name,subtitle,description,personality,scenario,first_message,examples,tags_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    "demo-character", "Элиан Вейр", "Следопыт пограничья",
-                    "Человек около тридцати лет. Носит потёртый дорожный плащ, короткий лук и карту, на которой некоторые места перечёркнуты углём. Хорошо знает старые тракты и не любит говорить о пропавшем отряде.",
-                    "Наблюдательный, суховатый в общении, терпеливый, но не бесстрастный. Доверяет поступкам, а не обещаниям. Не превращается внезапно в комического спутника или всезнающего наставника.",
-                    "Элиан остановился в трактире у старого моста. Он ищет попутчика для поездки к заброшенному сторожевому посту.",
-                    "*Элиан отодвигает кружку и смотрит на мокрый плащ у двери.*\n\n— Если идёшь на север, лучше не пользуйся старой дорогой. Мост там цел, а вот то, что по нему ходит после заката, мне не нравится.",
-                    "<START>\n{{user}}: Ты всегда так приветствуешь незнакомцев?\n{{char}}: Только тех, кто собирается идти туда, откуда остальные возвращаются быстрее, чем уходили.",
-                    json.dumps(["фэнтези", "следопыт", "NPC"], ensure_ascii=False), utc_now(), utc_now(),
-                ),
-            )
-        if conn.execute("SELECT COUNT(*) FROM lore_entries").fetchone()[0] == 0:
-            conn.execute(
-                "INSERT INTO lore_entries(id,title,keys_json,content,enabled,priority,updated_at) VALUES(?,?,?,?,?,?,?)",
-                (
-                    "demo-lore-bridge", "Старый мост", json.dumps(["старый мост", "мост", "северный тракт"], ensure_ascii=False),
-                    "Старый мост построен из тёмного камня. На рассвете доски сухие, даже если всю ночь шёл дождь. Местные избегают переходить его после заката.",
-                    1, 80, utc_now(),
-                ),
-            )
+        # Remove only the built-in demo records shipped by older versions.
+        # User-created characters, campaigns, and lore entries are left untouched.
+        conn.execute("DELETE FROM characters WHERE id='demo-character'")
+        conn.execute("DELETE FROM campaigns WHERE id='demo-campaign'")
+        conn.execute("DELETE FROM lore_entries WHERE id='demo-lore-bridge'")
