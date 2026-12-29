@@ -3,7 +3,7 @@ name: Import bundled Ember RPG source
 on:
   push:
     paths:
-      - 'bootstrap/source-29.b64'
+      - 'bootstrap/source.bundle'
 
 permissions:
   contents: write
@@ -17,12 +17,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Restore project files and publish v0.2.1
+      - name: Verify and import project source
         shell: bash
         run: |
           set -euo pipefail
-          cat bootstrap/source-*.b64 > /tmp/EmberRPG.bundle.b64
-          base64 --decode /tmp/EmberRPG.bundle.b64 > /tmp/EmberRPG.bundle
+          cp bootstrap/source.bundle /tmp/EmberRPG.bundle
           git bundle verify /tmp/EmberRPG.bundle
           git clone --quiet /tmp/EmberRPG.bundle /tmp/EmberRPG-source
           git -C /tmp/EmberRPG-source archive main | tar -x -C "$GITHUB_WORKSPACE"
