@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 — Unreleased
+## 0.3.0 — 2026-12-30
 
 ### Added
 - Native Google Gemini generateContent / streamGenerateContent adapter, model catalog pagination, Google API-key auth and usage normalization.
