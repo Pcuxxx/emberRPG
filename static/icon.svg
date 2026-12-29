@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>Ember RPG</title>
+  <rect x="8" y="8" width="496" height="496" rx="142" fill="#1E2B22"/>
+  <rect x="27" y="27" width="458" height="458" rx="126" stroke="#A67E52" stroke-opacity=".62" stroke-width="3"/>
+  <rect x="39" y="39" width="434" height="434" rx="116" stroke="#E3D3B4" stroke-opacity=".12" stroke-width="2"/>
+  <path d="M256 86c-8 21-19 34-32 50-16 19-25 39-25 59 0 34 25 61 57 61s57-27 57-61c0-23-12-43-30-63-9-10-18-23-27-46Z" fill="#C97843"/>
+  <path d="M256 129c-5 14-13 22-21 34-8 11-12 22-12 33 0 19 14 35 33 35s33-16 33-35c0-13-7-25-18-37-6-7-11-16-15-30Z" fill="#F0D8A7"/>
+  <path d="M256 164c-8 12-13 20-13 30 0 8 6 15 13 19 8-5 13-11 13-20 0-10-5-18-13-29Z" fill="#FFF0CF"/>
+  <path d="M256 379c-45-37-104-57-174-58V176c68 0 128 23 174 66 46-43 106-66 174-66v145c-70 1-129 21-174 58Z" fill="#465941" stroke="#101812" stroke-width="12" stroke-linejoin="round"/>
+  <path d="M246 348c-38-30-89-47-145-48V199c58 4 109 26 145 62v87Z" fill="#E9DFC8"/>
+  <path d="M266 348c38-30 89-47 145-48V199c-58 4-109 26-145 62v87Z" fill="#E9DFC8"/>
+  <path d="M246 348c-38-30-89-47-145-48v-17c56 2 108 19 145 48v17Z" fill="#C4CBB2"/>
+  <path d="M266 348c38-30 89-47 145-48v-17c-56 2-108 19-145 48v17Z" fill="#C4CBB2"/>
+  <path d="M246 348c-38-30-89-47-145-48M266 348c38-30 89-47 145-48" stroke="#A67E52" stroke-width="5" stroke-linecap="round"/>
+  <path d="M256 258v119" stroke="#17231A" stroke-width="12" stroke-linecap="round"/>
+  <path d="M256 274v91" stroke="#B77A4D" stroke-width="4" stroke-linecap="round"/>
+  <path d="M82 320c70 2 129 23 174 59 45-36 104-57 174-59" stroke="#C97843" stroke-width="7" stroke-linecap="round"/>
+  <path d="M256 379l-18 16 18 16 18-16-18-16Z" fill="#C97843"/>
+</svg>

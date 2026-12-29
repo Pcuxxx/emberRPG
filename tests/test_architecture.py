@@ -199,13 +199,13 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.4.0")
+        self.assertEqual(response.json()["version"], "0.4.1")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("STORY &amp; CAMPAIGN STUDIO", response.text)
-        self.assertIn("v0.4.0", response.text)
+        self.assertIn("v0.4.1", response.text)
 
     def test_roleplay_and_dnd_chats_use_separate_modes(self):
         roleplay = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Scene"})
@@ -390,7 +390,7 @@ class Ember040WorldbuilderTests(TemporaryDatabaseCase):
             self.assertIn("способностей", captured[0].lower())
             self.assertIn("биографию", captured[1].lower())
 
-    def test_auto_translation_keeps_original_and_combines_usage(self):
+    def test_auto_translation_uses_google_and_does_not_consume_model_tokens(self):
         with TestClient(app, base_url="http://127.0.0.1") as client:
             provider = client.post("/api/providers", json={
                 "name": "Mock translator", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
@@ -403,6 +403,7 @@ class Ember040WorldbuilderTests(TemporaryDatabaseCase):
                 "auto_translate": True, "translation_language": "English",
             }})
             chat = client.post("/api/chats", json={"mode": "roleplay", "title": "Translation test"}).json()
+            translation_calls = []
 
             async def fake_stream(_provider, _messages, _generation):
                 yield {"type": "delta", "text": "Оригинальный ответ."}
@@ -410,26 +411,55 @@ class Ember040WorldbuilderTests(TemporaryDatabaseCase):
                     "input_tokens": 10, "output_tokens": 5, "total_tokens": 15, "cost_usd": 0.0001,
                 }}
 
-            async def fake_translate(_provider, messages, _generation):
-                self.assertIn("English", messages[0]["content"])
-                return {"text": "Translated answer.", "model": "mock-model", "usage": {
-                    "input_tokens": 20, "output_tokens": 6, "total_tokens": 26, "cost_usd": 0.0002,
-                }}
+            async def fake_translate(text, target_language):
+                translation_calls.append((text, target_language))
+                return "Translated answer."
 
-            with patch("app.stream_completion_events", fake_stream), patch("app.complete_text", fake_translate):
+            with patch("app.stream_completion_events", fake_stream), patch("app.translate_with_google", fake_translate):
                 response = client.post(f"/api/chats/{chat['id']}/send", json={"message": "Начни сцену."})
 
             self.assertEqual(response.status_code, 200, response.text)
             self.assertIn("event: translation", response.text)
             self.assertIn("Translated answer.", response.text)
+            self.assertEqual(translation_calls, [("Оригинальный ответ.", "English")])
             saved = client.get(f"/api/chats/{chat['id']}").json()
             assistant = [message for message in saved["messages"] if message["role"] == "assistant"][-1]
             self.assertEqual(assistant["content"], "Translated answer.")
             self.assertEqual(assistant["original_content"], "Оригинальный ответ.")
-            self.assertEqual(assistant["input_tokens"], 30)
-            self.assertEqual(assistant["output_tokens"], 11)
-            self.assertEqual(assistant["total_tokens"], 41)
-            self.assertAlmostEqual(assistant["cost_usd"], 0.0003)
+            self.assertEqual(assistant["input_tokens"], 10)
+            self.assertEqual(assistant["output_tokens"], 5)
+            self.assertEqual(assistant["total_tokens"], 15)
+            self.assertAlmostEqual(assistant["cost_usd"], 0.0001)
+
+    def test_google_translation_failure_keeps_original_answer(self):
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            provider = client.post("/api/providers", json={
+                "name": "Mock translator", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
+                "model": "mock-model", "auth_mode": "none", "stream_usage": False,
+            }).json()
+            client.post("/api/mode-settings/roleplay", json={"values": {
+                "provider_id": provider["id"], "auto_summary": False,
+            }})
+            client.post("/api/settings", json={"values": {
+                "auto_translate": True, "translation_language": "English",
+            }})
+            chat = client.post("/api/chats", json={"mode": "roleplay", "title": "Translation fallback"}).json()
+
+            async def fake_stream(_provider, _messages, _generation):
+                yield {"type": "delta", "text": "Исходный ответ без перевода."}
+
+            async def failing_translate(_text, target_language):
+                raise RuntimeError("Google endpoint unavailable")
+
+            with patch("app.stream_completion_events", fake_stream), patch("app.translate_with_google", failing_translate):
+                response = client.post(f"/api/chats/{chat['id']}/send", json={"message": "Начни сцену."})
+
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIn("event: translation_error", response.text)
+            saved = client.get(f"/api/chats/{chat['id']}").json()
+            assistant = [message for message in saved["messages"] if message["role"] == "assistant"][-1]
+            self.assertEqual(assistant["content"], "Исходный ответ без перевода.")
+            self.assertEqual(assistant["original_content"], "")
 
 
     def test_new_character_and_world_fields_reach_model_context(self):

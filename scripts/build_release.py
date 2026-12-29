@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FILES = [
     "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "LICENSE",
-    "app.py", "context_builder.py", "database.py", "providers.py", "security.py", "run.py",
+    "app.py", "context_builder.py", "database.py", "providers.py", "security.py", "google_translate.py", "run.py",
     "requirements.txt", "requirements-dev.txt", "pyproject.toml",
     ".gitignore", ".gitattributes", "start_windows.bat", "start_linux.sh",
 ]
