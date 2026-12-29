@@ -39,7 +39,7 @@ class LauncherTests(unittest.TestCase):
 
     def test_mobile_and_reduced_motion_styles_exist(self):
         source = (ROOT / "static/theme-022.css").read_text(encoding="utf-8")
-        self.assertIn("@media(max-width:680px)", source)
+        self.assertIn("@media(max-width:760px)", source)
         self.assertIn("@media(prefers-reduced-motion:reduce)", source)
 
 
