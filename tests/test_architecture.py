@@ -205,7 +205,7 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("STORY &amp; CAMPAIGN STUDIO", response.text)
-        self.assertIn("v0.3.0", response.text
+        self.assertIn("v0.3.0", response.text)
 
     def test_roleplay_and_dnd_chats_use_separate_modes(self):
         roleplay = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Scene"})
