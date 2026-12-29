@@ -199,7 +199,7 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.4.1")
+        self.assertEqual(response.json()["version"], "0.4.2")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")

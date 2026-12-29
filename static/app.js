@@ -7,6 +7,8 @@
     data: null,
     page: 'chat',
     currentMode: 'roleplay',
+    chatLoadRequest: 0,
+    modeSwitchRequest: 0,
     memory: null,
     chatUsage: null,
     chatId: null,
@@ -242,14 +244,14 @@
         <div class="chat-heading">
           <div><h1>${esc(chat?.title || (state.currentMode === 'dnd' ? 'Новая D&D сессия' : 'Новая сцена'))}</h1><p>${esc([character?.subtitle || character?.name, campaign?.name].filter(Boolean).join(' · ') || (state.currentMode === 'dnd' ? 'Dungeon Master · игровая сессия' : 'Свободная ролевая сцена'))}</p></div>
           <div class="chat-heading-actions">
-            <button class="subtle-button" id="chat-context-button">Контекст сцены</button>
-            <button class="subtle-button" id="chat-delete-button" title="Удалить эту сцену">⋯</button>
+            <button class="subtle-button" id="chat-context-button" aria-expanded="${state.inspectorVisible}">${state.inspectorVisible ? 'Скрыть контекст' : 'Показать контекст'}</button>
+            <button class="danger-quiet-button" id="chat-delete-button" title="Удалить эту сцену" aria-label="Удалить эту сцену"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 6h11M8 6V4.5h4V6m2.5 0-.7 10H6.2L5.5 6m3 2.5v5m3-5v5"/></svg></button>
           </div>
         </div>
         <div class="message-stream" id="message-stream">
           ${state.messages.length ? state.messages.map(renderMessage).join('') : `
-            <div class="empty-chat"><div class="empty-emblem">e</div><h2>История начинается здесь</h2>
-              <p>Подключи модель, выбери персонажа или кампанию и начни сцену. История, лор и настройки остаются локально.</p>
+            <div class="empty-chat"><h2>Сцена пока пуста</h2>
+              <p>Напиши первое сообщение, чтобы начать. Персонажа и мир можно добавить сейчас или позже.</p>
               <div class="empty-actions"><button class="secondary-button" id="empty-api">Настроить API</button><button class="secondary-button" id="empty-character">Создать персонажа</button></div>
             </div>`}
         </div>
@@ -338,16 +340,19 @@
       event.target.style.height = `${Math.min(event.target.scrollHeight, 190)}px`;
     });
     $('#roll-button')?.addEventListener('click', () => {
-      const expression = prompt('Формула броска', '1d20');
-      if (expression !== null) { $('#message-input').value = `/roll ${expression}`; sendCurrentMessage(); }
+      openDiceModal();
     });
     $('#prompt-preview-button')?.addEventListener('click', () => { setPage('prompts'); });
-    $('#chat-context-button')?.addEventListener('click', () => {
+    $('#chat-context-button')?.addEventListener('click', (event) => {
       state.inspectorVisible = !state.inspectorVisible;
       $('#inspector').style.display = state.inspectorVisible ? '' : 'none';
+      event.currentTarget.textContent = state.inspectorVisible ? 'Скрыть контекст' : 'Показать контекст';
+      event.currentTarget.setAttribute('aria-expanded', String(state.inspectorVisible));
     });
-    $('#chat-delete-button')?.addEventListener('click', () => {
-      if (confirm('Удалить эту сцену вместе с историей?')) deleteCurrentChat();
+    $('#chat-delete-button')?.addEventListener('click', async () => {
+      if (await confirmInApp('Удалить сцену', 'Сцена и вся её переписка будут удалены без возможности восстановления.', { confirmLabel: 'Удалить сцену' })) {
+        deleteCurrentChat().catch((error) => toast(error.message, 'error'));
+      }
     });
     $('#empty-api')?.addEventListener('click', () => setPage('api'));
     $('#empty-character')?.addEventListener('click', () => { setPage('characters'); openCharacterModal(); });
@@ -369,6 +374,8 @@
       setPage('api');
       return;
     }
+    const requestChatId = state.chatId;
+    const requestProviderId = state.providerId;
     state.sending = true;
     const userMessage = { id: `local-${Date.now()}`, role: 'user', content: text, status: 'complete' };
     const assistantMessage = { id: `pending-${Date.now()}`, role: 'assistant', content: '', status: 'streaming', model: '' };
@@ -378,9 +385,9 @@
     renderChatPage();
     $('#send-button').disabled = true;
     try {
-      const response = await fetch(`/api/chats/${encodeURIComponent(state.chatId)}/send`, {
+      const response = await fetch(`/api/chats/${encodeURIComponent(requestChatId)}/send`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, provider_id: state.providerId || null }),
+        body: JSON.stringify({ message: text, provider_id: requestProviderId || null }),
       });
       if (!response.ok) {
         let error = `HTTP ${response.status}`;
@@ -432,9 +439,11 @@
         }
       }
       if (streamError) throw new Error(streamError);
-      await loadChat(state.chatId, false);
-      await loadBootstrap(false);
-      renderPage();
+      if (state.chatId === requestChatId) {
+        await loadChat(requestChatId, false);
+        await loadBootstrap(false);
+        if (state.chatId === requestChatId) renderPage();
+      }
     } catch (error) {
       const local = state.messages.find((item) => item.id === assistantMessage.id);
       if (local) { local.status = 'failed'; local.content = `Ошибка генерации: ${error.message}`; }
@@ -451,14 +460,17 @@
     const stream = $('#message-stream');
     const node = stream?.querySelector(`[data-message-id="${CSS.escape(message.id)}"] .message-text`);
     if (node) {
+      const wasNearBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 120;
       node.innerHTML = markdown(message.content) + '<span class="typing-caret"></span>';
-      stream.scrollTop = stream.scrollHeight;
+      if (wasNearBottom) stream.scrollTop = stream.scrollHeight;
     }
   }
 
   async function loadChat(chatId, shouldRender = true) {
     if (!chatId) return;
+    const requestId = ++state.chatLoadRequest;
     const result = await api(`/api/chats/${encodeURIComponent(chatId)}`);
+    if (requestId !== state.chatLoadRequest) return;
     state.chatId = chatId;
     state.chat = result.chat;
     state.messages = result.messages;
@@ -476,8 +488,9 @@
     await api(`/api/chats/${encodeURIComponent(state.chatId)}`, { method: 'DELETE' });
     state.chatId = null; state.chat = null; state.messages = [];
     await loadBootstrap(false);
-    if (state.data.chats.length) await loadChat(state.data.chats[0].id, false);
-    else await createDefaultChat();
+    const remaining = state.data.chats.find((chat) => (chat.mode || 'roleplay') === state.currentMode);
+    if (remaining) await loadChat(remaining.id, false);
+    else await createDefaultChat(state.currentMode);
     renderPage();
     toast('Сцена удалена.');
   }
@@ -486,7 +499,8 @@
     const modeProvider = state.data.mode_settings?.[mode]?.provider_id || null;
     const chat = await api('/api/chats', { method: 'POST', body: JSON.stringify({ mode, character_id: null, campaign_id: null, provider_id: modeProvider }) });
     await loadBootstrap(false);
-    await loadChat(chat.id, false);
+    if (state.currentMode === mode) await loadChat(chat.id, false);
+    return chat;
   }
 
   function openMemoryModal() {
@@ -550,11 +564,77 @@
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   }
 
+  let modalDismissCallback = null;
+
   function closeModal() {
     document.removeEventListener('keydown', escapeModalOnce);
+    if (modalDismissCallback) {
+      const dismiss = modalDismissCallback;
+      modalDismissCallback = null;
+      dismiss();
+    }
     $('#modal-root').innerHTML = '';
     if (modalReturnFocus?.isConnected) modalReturnFocus.focus({ preventScroll: true });
     modalReturnFocus = null;
+  }
+
+  function confirmInApp(title, message, options = {}) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (accepted) => {
+        if (settled) return;
+        settled = true;
+        modalDismissCallback = null;
+        closeModal();
+        resolve(accepted);
+      };
+      modalDismissCallback = () => {
+        if (settled) return;
+        settled = true;
+        resolve(false);
+      };
+      const confirmClass = options.danger === false ? 'primary-button' : 'danger-button';
+      openModal(title, `
+        <div class="confirm-dialog">
+          <p>${esc(message)}</p>
+          <div class="modal-footer">
+            <button type="button" class="secondary-button" id="confirm-cancel">Отмена</button>
+            <button type="button" class="${confirmClass}" id="confirm-accept">${esc(options.confirmLabel || 'Подтвердить')}</button>
+          </div>
+        </div>`, () => {
+        $('#confirm-cancel').addEventListener('click', () => finish(false));
+        $('#confirm-accept').addEventListener('click', () => finish(true));
+      });
+    });
+  }
+
+  function openDiceModal() {
+    openModal('Бросок кубика', `
+      <form id="dice-form">
+        <div class="modal-field">
+          <label for="dice-expression">Формула броска</label>
+          <input id="dice-expression" name="expression" value="1d20" placeholder="Например, 2d6 + 3" required autocomplete="off" spellcheck="false">
+          <span class="field-note">Примеры: 1d20, 2d6+3, 4d8-1. Результат появится в истории сцены.</span>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="secondary-button" id="dice-cancel">Отмена</button>
+          <button type="submit" class="primary-button">Бросить</button>
+        </div>
+      </form>`, () => {
+      $('#dice-cancel').addEventListener('click', closeModal);
+      $('#dice-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const expression = String(new FormData(event.currentTarget).get('expression') || '').trim();
+        if (!expression) return;
+        closeModal();
+        const input = $('#message-input');
+        if (input) {
+          input.value = `/roll ${expression}`;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          sendCurrentMessage();
+        }
+      });
+    });
   }
 
   async function openNewSceneModal() {
@@ -604,7 +684,7 @@
     const cls = `modal-field ai-modal-field${full ? ' full' : ''}`;
     return `<div class="${cls}">
       <div class="ai-field-heading"><label for="ai-${entityType}-${field}">${label}</label>
-        <button type="button" class="ai-generate-trigger" data-ai-generate="${field}" data-ai-entity="${entityType}" title="Создать это поле с помощью ИИ">✦ ИИ</button>
+        <button type="button" class="ai-generate-trigger" data-ai-generate="${field}" data-ai-entity="${entityType}" title="Создать это поле с помощью ИИ">Сгенерировать</button>
       </div>
       ${multiline
         ? `<textarea id="ai-${entityType}-${field}" name="${field}" placeholder="${esc(placeholder || '')}" ${required ? 'required' : ''}${minHeight}>${esc(value || '')}</textarea>`
@@ -717,9 +797,11 @@
         } catch (error) { toast(error.message, 'error'); }
       });
       $('#delete-character')?.addEventListener('click', async () => {
-        if (!confirm(`Удалить персонажа «${character.name}»?`)) return;
-        await api(`/api/characters/${character.id}`, { method: 'DELETE' });
-        closeModal(); await loadBootstrap(false); renderPage(); toast('Персонаж удалён.');
+        if (!await confirmInApp('Удалить персонажа', `Персонаж «${character.name}» будет удалён из библиотеки.`)) return;
+        try {
+          await api(`/api/characters/${character.id}`, { method: 'DELETE' });
+          closeModal(); await loadBootstrap(false); renderPage(); toast('Персонаж удалён.');
+        } catch (error) { toast(error.message, 'error'); }
       });
     });
   }
@@ -775,9 +857,11 @@
         } catch (error) { toast(error.message, 'error'); }
       });
       $('#delete-campaign')?.addEventListener('click', async () => {
-        if (!confirm(`Удалить мир «${campaign.name}»?`)) return;
-        await api(`/api/campaigns/${campaign.id}`, { method: 'DELETE' });
-        closeModal(); await loadBootstrap(false); renderPage(); toast('Мир удалён.');
+        if (!await confirmInApp('Удалить мир', `Мир «${campaign.name}» будет удалён из библиотеки.`)) return;
+        try {
+          await api(`/api/campaigns/${campaign.id}`, { method: 'DELETE' });
+          closeModal(); await loadBootstrap(false); renderPage(); toast('Мир удалён.');
+        } catch (error) { toast(error.message, 'error'); }
       });
     });
   }
@@ -810,8 +894,11 @@
         catch (error) { toast(error.message, 'error'); }
       });
       $('#delete-lore')?.addEventListener('click', async () => {
-        if (!confirm(`Удалить запись «${entry.title}»?`)) return;
-        await api(`/api/lore/${entry.id}`, { method: 'DELETE' }); closeModal(); await loadBootstrap(false); renderPage(); toast('Запись удалена.');
+        if (!await confirmInApp('Удалить запись', `Запись «${entry.title}» будет удалена из базы знаний.`)) return;
+        try {
+          await api(`/api/lore/${entry.id}`, { method: 'DELETE' });
+          closeModal(); await loadBootstrap(false); renderPage(); toast('Запись удалена.');
+        } catch (error) { toast(error.message, 'error'); }
       });
     });
   }
@@ -820,7 +907,7 @@
     $('#inspector').style.display = 'none';
     const prompts = [...state.data.prompts].sort((a,b) => a.order_index - b.order_index);
     $('#page-content').innerHTML = `<div class="page-wrap">
-      <div class="page-title-row"><div><div class="page-kicker">СБОРКА ЗАПРОСА · ${state.currentMode === 'dnd' ? 'D&D' : 'ROLEPLAY'}</div><h1 class="page-title">Prompt studio</h1><p class="page-description">Порядок блоков определяет структуру системного контекста. Настройки и промты хранятся отдельно для каждого режима. Переменные автоматически подставляют данные текущего персонажа, кампании и игрока.</p></div><div style="display:flex;gap:7px"><button class="secondary-button" id="reset-prompts">Сбросить порядок</button><button class="primary-button" id="add-prompt">+ Блок промта</button></div></div>
+      <div class="page-title-row"><div><div class="page-kicker">СБОРКА ЗАПРОСА · ${state.currentMode === 'dnd' ? 'D&D' : 'ROLEPLAY'}</div><h1 class="page-title">Промты</h1><p class="page-description">Порядок блоков определяет структуру системного контекста. Настройки и промты хранятся отдельно для каждого режима. Переменные автоматически подставляют данные текущего персонажа, кампании и игрока.</p></div><div style="display:flex;gap:7px"><button class="secondary-button" id="reset-prompts">Сбросить порядок</button><button class="primary-button" id="add-prompt">+ Блок промта</button></div></div>
       <div class="prompt-stack" id="prompt-stack">${prompts.map((p, index) => `<article class="prompt-card" data-prompt-card="${esc(p.id)}"><div class="prompt-card-head"><input type="checkbox" data-prompt-field="enabled" ${p.enabled ? 'checked' : ''} title="Включить блок"><input type="text" data-prompt-field="name" value="${esc(p.name)}" aria-label="Название блока"><select class="prompt-role" data-prompt-field="role"><option value="system" ${p.role==='system'?'selected':''}>System</option><option value="user" ${p.role==='user'?'selected':''}>User</option><option value="assistant" ${p.role==='assistant'?'selected':''}>Assistant</option></select><div class="prompt-actions"><button type="button" data-prompt-move="up" title="Выше">↑</button><button type="button" data-prompt-move="down" title="Ниже">↓</button><button type="button" data-prompt-remove title="Удалить">×</button></div></div><textarea data-prompt-field="content">${esc(p.content)}</textarea><div class="field-note">Блок ${index + 1} · ${p.enabled ? 'будет добавлен в запрос' : 'отключён'}</div></article>`).join('')}</div>
       <div class="prompt-preset-row" style="display:flex;gap:8px;align-items:center;margin:14px 0;flex-wrap:wrap"><select id="prompt-preset-select" aria-label="Готовые наборы промтов" style="min-width:240px"><option value="">Загружаем наборы…</option></select><button class="secondary-button" id="import-prompt-preset" type="button">Загрузить набор</button><span class="field-note">Заменит блоки текущего режима после подтверждения.</span></div>
       <div class="api-actions"><button class="primary-button" id="save-prompts">Сохранить порядок и промты</button><span class="api-message">Изменения применятся к следующим сообщениям.</span></div>
@@ -833,15 +920,23 @@
       stack.append(article); wirePromptCard(article);
     });
     $$('#prompt-stack .prompt-card').forEach(wirePromptCard);
+    const promptMode = state.currentMode;
     api('/api/prompt-presets').then((presets) => {
-      const relevant = presets.filter((preset) => preset.mode === state.currentMode);
-      $('#prompt-preset-select').innerHTML = '<option value="">Выбери готовый набор…</option>' +
+      const select = $('#prompt-preset-select');
+      if (!select?.isConnected || state.page !== 'prompts' || state.currentMode !== promptMode) return;
+      const relevant = presets.filter((preset) => preset.mode === promptMode);
+      select.innerHTML = '<option value="">Выбери готовый набор…</option>' +
         relevant.map((preset) => `<option value="${esc(preset.id)}">${esc(preset.name)} · ${preset.prompt_count} блоков</option>`).join('');
-    }).catch(() => { $('#prompt-preset-select').innerHTML = '<option value="">Каталог недоступен</option>'; });
+    }).catch(() => {
+      const select = $('#prompt-preset-select');
+      if (select?.isConnected && state.page === 'prompts' && state.currentMode === promptMode) {
+        select.innerHTML = '<option value="">Каталог недоступен</option>';
+      }
+    });
     $('#import-prompt-preset').addEventListener('click', async () => {
       const presetId = $('#prompt-preset-select').value;
       if (!presetId) { toast('Сначала выбери набор промтов.', 'error'); return; }
-      if (!confirm('Заменить текущие промты этого режима выбранным набором? Текущие блоки будут заменены.')) return;
+      if (!await confirmInApp('Заменить набор промтов', 'Текущие блоки этого режима будут заменены выбранным набором.', { confirmLabel: 'Заменить', danger: false })) return;
       try {
         state.data.prompts = await api('/api/prompts/import', { method: 'POST', body: JSON.stringify({ preset_id: presetId, mode: state.currentMode, replace: true }) });
         state.data.prompts_by_mode[state.currentMode] = state.data.prompts;
@@ -861,7 +956,7 @@
       catch (error) { toast(error.message, 'error'); }
     });
     $('#reset-prompts').addEventListener('click', async () => {
-      if (!confirm(`Вернуть стандартные промты для режима ${state.currentMode === 'dnd' ? 'D&D' : 'Roleplay'}? Текущие блоки этого режима будут заменены.`)) return;
+      if (!await confirmInApp('Восстановить стандартные промты', `Текущие блоки режима ${state.currentMode === 'dnd' ? 'D&D' : 'Roleplay'} будут заменены исходными.`, { confirmLabel: 'Восстановить', danger: false })) return;
       try {
         state.data.prompts = await api(`/api/prompts/reset?mode=${state.currentMode}`, { method: 'POST' });
         state.data.prompts_by_mode[state.currentMode] = state.data.prompts;
@@ -879,13 +974,13 @@
   function renderApiPage() {
     $('#inspector').style.display = 'none';
     const providers = state.data.providers;
-    if (!state.apiEditId && providers.length) state.apiEditId = providers[0].id;
+    if (!state.apiEditId && !state.apiDraft && providers.length) state.apiEditId = providers[0].id;
     let profile = providers.find((p) => p.id === state.apiEditId) || state.apiDraft;
     if (!profile) profile = { ...templates.custom, id: null };
     const selected = providers.find((p) => p.id === profile.id);
     const profileList = providers.map((p) => `<button class="api-profile${p.id === profile.id ? ' active' : ''}" data-api-profile="${esc(p.id)}"><span class="profile-led${p.has_api_key || p.auth_mode === 'none' ? ' keyed' : ''}"></span><span>${esc(p.name)}<small>${esc(p.model || 'Модель не выбрана')}</small></span></button>`).join('');
     $('#page-content').innerHTML = `<div class="page-wrap">
-      <div class="page-title-row"><div><div class="page-kicker">ПОДКЛЮЧЕНИЕ МОДЕЛЕЙ</div><h1 class="page-title">API connections</h1><p class="page-description">Профили хранят адреса, модели, заголовки и параметры. Секреты остаются на локальном backend и не передаются в интерфейс браузера.</p></div><button class="primary-button" id="add-api-profile">+ Новый профиль</button></div>
+      <div class="page-title-row"><div><div class="page-kicker">ПОДКЛЮЧЕНИЕ МОДЕЛЕЙ</div><h1 class="page-title">Подключения API</h1><p class="page-description">Профили хранят адреса, модели, заголовки и параметры. Секреты остаются на локальном backend и не передаются в интерфейс браузера.</p></div><button class="primary-button" id="add-api-profile">+ Новый профиль</button></div>
       <div class="api-layout">
         <aside class="api-list-panel"><div class="api-list-heading">СОХРАНЁННЫЕ ПРОФИЛИ</div>${profileList || '<div class="inspector-empty">Профилей пока нет. Добавь один из шаблонов ниже.</div>'}<div class="api-template-grid"><div class="api-list-heading" style="padding:3px 1px">БЫСТРОЕ ДОБАВЛЕНИЕ</div><button data-api-template="openai">+ OpenAI</button><button data-api-template="openrouter">+ OpenRouter</button><button data-api-template="deepseek">+ DeepSeek</button><button data-api-template="anthropic">+ Anthropic</button><button data-api-template="groq">+ Groq</button><button data-api-template="mistral">+ Mistral</button><button data-api-template="together">+ Together AI</button><button data-api-template="fireworks">+ Fireworks</button><button data-api-template="sambanova">+ SambaNova</button><button data-api-template="siliconflow">+ SiliconFlow</button><button data-api-template="cerebras">+ Cerebras</button><button data-api-template="xai">+ xAI / Grok</button><button data-api-template="gemini">+ Google Gemini</button><button data-api-template="ollama">+ Ollama</button><button data-api-template="lmstudio">+ LM Studio</button><button data-api-template="vllm">+ vLLM</button><button data-api-template="custom">+ OpenAI-compatible / локальный</button></div></aside>
         <section class="form-panel">
@@ -919,10 +1014,12 @@
     $('#test-api')?.addEventListener('click', testApiProfile);
     $('#fetch-models')?.addEventListener('click', fetchApiModels);
     $('#delete-api-profile')?.addEventListener('click', async () => {
-      if (!confirm(`Удалить профиль «${profile.name}»?`)) return;
-      await api(`/api/providers/${profile.id}`, { method: 'DELETE' });
-      if (state.providerId === profile.id) state.providerId = '';
-      state.apiEditId = null; await loadBootstrap(false); renderPage(); toast('Профиль удалён.');
+      if (!await confirmInApp('Удалить API-профиль', `Профиль «${profile.name}» будет удалён. Сохранённые в нём секреты тоже будут удалены.`)) return;
+      try {
+        await api(`/api/providers/${profile.id}`, { method: 'DELETE' });
+        if (state.providerId === profile.id) state.providerId = '';
+        state.apiEditId = null; await loadBootstrap(false); renderPage(); toast('Профиль удалён.');
+      } catch (error) { toast(error.message, 'error'); }
     });
   }
 
@@ -947,26 +1044,36 @@
   }
 
   async function testApiProfile() {
-    const profile = state.data.providers.find((p) => p.id === state.apiEditId);
+    const profileId = state.apiEditId;
+    const profile = state.data.providers.find((p) => p.id === profileId);
     if (!profile) return;
+    if (!await confirmInApp('Проверить API-профиль', 'Будет отправлен короткий запрос выбранной модели. Провайдер может тарифицировать его как обычную генерацию.', { confirmLabel: 'Отправить запрос', danger: false })) return;
     const feedback = $('#api-feedback');
-    if (!confirm('Отправить короткий тестовый запрос? Он может тарифицироваться провайдером.')) return;
+    if (!feedback?.isConnected || state.page !== 'api' || state.apiEditId !== profileId) return;
     feedback.textContent = 'Проверяем…'; feedback.classList.remove('error');
     try {
       const result = await api(`/api/providers/${profile.id}/test`, { method: 'POST' });
+      if (!feedback.isConnected || state.page !== 'api' || state.apiEditId !== profileId) return;
       feedback.textContent = result.message; feedback.classList.toggle('error', !result.ok);
       toast(result.message, result.ok ? 'success' : 'error');
-    } catch (error) { feedback.textContent = error.message; feedback.classList.add('error'); toast(error.message, 'error'); }
+    } catch (error) {
+      if (feedback.isConnected) { feedback.textContent = error.message; feedback.classList.add('error'); }
+      toast(error.message, 'error');
+    }
   }
 
   async function fetchApiModels() {
     const feedback = $('#api-feedback');
-    if (!state.apiEditId) { toast('Сначала сохрани профиль.', 'error'); return; }
+    const profileId = state.apiEditId;
+    if (!profileId) { toast('Сначала сохрани профиль.', 'error'); return; }
+    if (!feedback?.isConnected) return;
     feedback.textContent = 'Запрашиваем каталог…'; feedback.classList.remove('error');
     try {
-      const result = await api(`/api/providers/${state.apiEditId}/models`);
+      const result = await api(`/api/providers/${profileId}/models`);
       if (!result.ok || !result.models.length) throw new Error(result.message || 'Список моделей пуст. Введи модель вручную.');
-      $('#api-model-list').innerHTML = result.models.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
+      if (!feedback.isConnected || state.page !== 'api' || state.apiEditId !== profileId) return;
+      const modelList = $('#api-model-list');
+      if (modelList) modelList.innerHTML = result.models.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
       const browser = $('#api-model-browser');
       if (browser) {
         const compact = result.models.slice(0, 30);
@@ -980,7 +1087,10 @@
       }
       feedback.textContent = result.message;
       toast(result.message);
-    } catch (error) { feedback.textContent = error.message; feedback.classList.add('error'); toast(error.message, 'error'); }
+    } catch (error) {
+      if (feedback.isConnected) { feedback.textContent = error.message; feedback.classList.add('error'); }
+      toast(error.message, 'error');
+    }
   }
 
   function renderSettingsPage() {
@@ -1069,12 +1179,14 @@
   async function switchMode(mode) {
     setModeMenu(false);
     if (!['roleplay', 'dnd'].includes(mode) || mode === state.currentMode) return;
+    const requestId = ++state.modeSwitchRequest;
     state.currentMode = mode;
     state.data.prompts = state.data.prompts_by_mode?.[mode] || [];
     state.providerId = state.data.mode_settings?.[mode]?.provider_id || '';
     const next = state.data.chats.find(chat => (chat.mode || 'roleplay') === mode);
     if (next) await loadChat(next.id, false);
     else await createDefaultChat(mode);
+    if (requestId !== state.modeSwitchRequest || state.currentMode !== mode) return;
     renderTopbar(); renderSidebar(); renderPage();
   }
 
