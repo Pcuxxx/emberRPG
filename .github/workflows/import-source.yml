@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'payload/ember-source-22.b64'
+      - 'payload/run-import.txt'
 
 permissions:
   contents: write
