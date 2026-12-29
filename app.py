@@ -21,7 +21,7 @@ from security import encrypt_secret
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.2.2"
+VERSION = "0.3.0"
 
 
 @asynccontextmanager
@@ -216,7 +216,8 @@ def update_mode_config(mode: str, values: dict[str, Any]) -> dict[str, Any]:
     allowed = {
         "provider_id", "temperature", "top_p", "max_tokens", "context_budget_tokens", "recent_budget_tokens",
         "memory_budget_tokens", "recall_budget_tokens", "lore_budget_tokens", "auto_summary", "summary_every",
-        "summary_max_tokens", "memory_provider_id", "send_token_stats",
+        "summary_max_tokens", "memory_provider_id", "send_token_stats", "advanced_params",
+        "recent_max_messages", "recall_max_messages", "summary_keep_recent",
     }
     config = mode_config(mode)
     for key, value in values.items():
@@ -240,6 +241,23 @@ def update_mode_config(mode: str, values: dict[str, Any]) -> dict[str, Any]:
             config[key] = max(4, min(200, int(value)))
         elif key == "summary_max_tokens":
             config[key] = max(64, min(4000, int(value)))
+        elif key in {"recent_max_messages", "recall_max_messages", "summary_keep_recent"}:
+            config[key] = max(0, min(1000, int(value)))
+        elif key == "advanced_params":
+            if not isinstance(value, dict) or len(value) > 40:
+                raise ValueError("advanced_params должен быть JSON-объектом не более чем с 40 полями.")
+            forbidden = {"model", "messages", "stream", "api_key", "authorization", "headers", "role"}
+            cleaned: dict[str, Any] = {}
+            for param_name, param_value in value.items():
+                name = str(param_name).strip()
+                if not name or len(name) > 80 or name.casefold() in forbidden:
+                    raise ValueError(f"Недопустимый параметр генерации: {name or '(пустое имя)'}.")
+                if not isinstance(param_value, (str, int, float, bool, list, type(None))):
+                    raise ValueError(f"Параметр {name} должен быть скалярным значением или массивом.")
+                if isinstance(param_value, list) and len(param_value) > 100:
+                    raise ValueError(f"Массив параметра {name} слишком большой.")
+                cleaned[name] = param_value
+            config[key] = cleaned
     now = utc_now()
     with db() as conn:
         conn.execute(
@@ -251,19 +269,20 @@ def update_mode_config(mode: str, values: dict[str, Any]) -> dict[str, Any]:
 
 async def update_memory_summary(chat_id: str, mode: str, primary_provider: dict[str, Any], config: dict[str, Any], force: bool = False) -> dict[str, Any] | None:
     every = max(4, int(config.get("summary_every", 16)))
-    pending = messages_to_summarize(chat_id, every)
+    keep_recent = max(2, int(config.get("summary_keep_recent", 4)))
+    pending = messages_to_summarize(chat_id, every, keep_recent=keep_recent)
     if not pending and not force:
         return None
     if force:
         # Force summarizes every completed message except the latest two turns.
-        pending = messages_to_summarize(chat_id, 4)
+        pending = messages_to_summarize(chat_id, 4, keep_recent=keep_recent)
         if not pending:
             with db() as conn:
                 rows = conn.execute(
                     "SELECT id,role,content FROM messages WHERE chat_id=? AND role IN ('user','assistant') AND status='complete' ORDER BY created_at ASC,rowid ASC",
                     (chat_id,),
                 ).fetchall()
-            pending = [dict(row) for row in rows[:-2]]
+            pending = [dict(row) for row in rows[:-keep_recent]] if len(rows) > keep_recent else []
     if not pending:
         return None
 
@@ -436,6 +455,71 @@ def save_mode_settings(mode: str, payload: dict[str, Any]):
         raise HTTPException(400, f"Некорректное значение настройки: {exc}")
 
 
+@app.get("/api/prompt-presets")
+def list_prompt_presets():
+    directory = ROOT / "presets" / "prompts"
+    presets = []
+    if directory.exists():
+        for path in sorted(directory.glob("*.json")):
+            try:
+                pack = json.loads(path.read_text(encoding="utf-8"))
+                presets.append({
+                    "id": path.stem,
+                    "name": str(pack.get("name") or path.stem),
+                    "mode": str(pack.get("mode") or ""),
+                    "description": str(pack.get("description") or ""),
+                    "prompt_count": len(pack.get("prompts", [])) if isinstance(pack.get("prompts"), list) else 0,
+                })
+            except (OSError, ValueError, TypeError):
+                continue
+    return presets
+
+
+@app.post("/api/prompts/import")
+def import_prompt_preset(payload: dict[str, Any]):
+    mode = valid_mode(str(payload.get("mode") or "roleplay"))
+    preset_id = str(payload.get("preset_id") or "")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,63}", preset_id):
+        raise HTTPException(400, "Некорректный идентификатор набора.")
+    path = ROOT / "presets" / "prompts" / f"{preset_id}.json"
+    try:
+        pack = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise HTTPException(404, "Набор промтов не найден.")
+    except (OSError, ValueError):
+        raise HTTPException(500, "Файл набора промтов повреждён.")
+    if pack.get("mode") != mode or not isinstance(pack.get("prompts"), list):
+        raise HTTPException(400, "Этот набор предназначен для другого режима или имеет неверный формат.")
+    prompts = pack["prompts"]
+    if not prompts or len(prompts) > 30:
+        raise HTTPException(400, "В наборе должно быть от 1 до 30 блоков.")
+    replace_existing = bool(payload.get("replace", True))
+    now = utc_now()
+    with db() as conn:
+        if replace_existing:
+            conn.execute("DELETE FROM prompt_blocks WHERE mode=?", (mode,))
+        next_order = conn.execute(
+            "SELECT COALESCE(MAX(order_index),-1)+1 FROM prompt_blocks WHERE mode=?", (mode,)
+        ).fetchone()[0]
+        for offset, block in enumerate(prompts):
+            if not isinstance(block, dict):
+                continue
+            name = str(block.get("name") or f"Prompt {offset + 1}")[:120]
+            role = str(block.get("role") or "system")
+            if role not in {"system", "user", "assistant"}:
+                role = "system"
+            content = str(block.get("content") or "")
+            if len(content) > 50000:
+                raise HTTPException(400, f"Блок «{name}» превышает 50 000 символов.")
+            conn.execute(
+                "INSERT INTO prompt_blocks(id,name,role,content,enabled,order_index,updated_at,mode) VALUES(?,?,?,?,?,?,?,?)",
+                (new_id(), name, role, content, int(block.get("enabled", True)), next_order + offset, now, mode),
+            )
+    return [safe_prompt(row) for row in all_rows(
+        "SELECT * FROM prompt_blocks WHERE mode=? ORDER BY order_index ASC,rowid ASC", (mode,)
+    )]
+
+
 @app.get("/api/prompts")
 def get_prompts(mode: str = Query("roleplay")):
     mode = valid_mode(mode)
@@ -444,11 +528,11 @@ def get_prompts(mode: str = Query("roleplay")):
 
 @app.post("/api/providers")
 def save_provider(item: ProviderInput):
-    if item.protocol not in {"openai", "anthropic"}:
+    if item.protocol not in {"openai", "anthropic", "gemini"}:
         raise HTTPException(400, "Неподдерживаемый протокол")
     if not item.base_url.startswith(("http://", "https://")):
         raise HTTPException(400, "Endpoint должен начинаться с http:// или https://")
-    if item.auth_mode not in {"bearer", "x-api-key", "api-key-header", "none"}:
+    if item.auth_mode not in {"bearer", "x-api-key", "api-key-header", "google-api-key", "none"}:
         raise HTTPException(400, "Неподдерживаемый способ авторизации")
     if len(item.name) > 100 or len(item.base_url) > 2000:
         raise HTTPException(400, "Слишком длинное название или URL")
@@ -475,7 +559,7 @@ def save_provider(item: ProviderInput):
                  api_key_enc=excluded.api_key_enc,headers_json=excluded.headers_json,params_json=excluded.params_json,
                  enabled=excluded.enabled,stream_usage=excluded.stream_usage,updated_at=excluded.updated_at""",
             (pid, item.name.strip() or "API", item.protocol, item.base_url.rstrip("/"),
-             item.request_path or ("/messages" if item.protocol == "anthropic" else "/chat/completions"),
+             item.request_path or ("/messages" if item.protocol == "anthropic" else ("/models/{model}:generateContent" if item.protocol == "gemini" else "/chat/completions")),
              item.models_path or "/models", item.model.strip(), item.auth_mode, encrypted,
              json.dumps(item.headers, ensure_ascii=False), json.dumps(item.params, ensure_ascii=False),
              int(item.enabled), int(item.stream_usage), existing["created_at"] if existing else now, now),
@@ -848,6 +932,9 @@ async def send_message(chat_id: str, item: SendInput):
         "top_p": float(config.get("top_p", 0.95)),
         "max_tokens": max(64, min(32000, int(config.get("max_tokens", 1800)))),
     }
+    advanced_params = config.get("advanced_params", {})
+    if isinstance(advanced_params, dict):
+        generation.update(advanced_params)
     assistant_id = new_id()
     started = time.perf_counter()
     with db() as conn:

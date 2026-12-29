@@ -40,6 +40,11 @@
       request_path: '/messages', models_path: '/models', auth_mode: 'x-api-key', model: '',
       headers: {}, params: {}, enabled: true, stream_usage: false,
     },
+    gemini: {
+      name: 'Google Gemini', protocol: 'gemini', base_url: 'https://generativelanguage.googleapis.com/v1beta',
+      request_path: '/models/{model}:generateContent', models_path: '/models', auth_mode: 'google-api-key', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: false,
+    },
     groq: {
       name: 'Groq', protocol: 'openai', base_url: 'https://api.groq.com/openai/v1',
       request_path: '/chat/completions', models_path: '/models', auth_mode: 'bearer', model: '',
@@ -51,8 +56,43 @@
       headers: {}, params: {}, enabled: true, stream_usage: false,
     },
     together: {
-      name: 'Together AI', protocol: 'openai', base_url: 'https://api.together.xyz/v1',
+      name: 'Together AI', protocol: 'openai', base_url: 'https://api.together.ai/v1',
       request_path: '/chat/completions', models_path: '/models', auth_mode: 'bearer', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: false,
+    },
+    fireworks: {
+      name: 'Fireworks AI', protocol: 'openai', base_url: 'https://api.fireworks.ai/inference/v1',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'bearer', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: false,
+    },
+    sambanova: {
+      name: 'SambaNova', protocol: 'openai', base_url: 'https://api.sambanova.ai/v1',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'bearer', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: false,
+    },
+    siliconflow: {
+      name: 'SiliconFlow', protocol: 'openai', base_url: 'https://api.siliconflow.com/v1',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'bearer', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: false,
+    },
+    cerebras: {
+      name: 'Cerebras', protocol: 'openai', base_url: 'https://api.cerebras.ai/v1',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'bearer', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: false,
+    },
+    xai: {
+      name: 'xAI / Grok', protocol: 'openai', base_url: 'https://api.x.ai/v1',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'bearer', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: false,
+    },
+    lmstudio: {
+      name: 'LM Studio (local)', protocol: 'openai', base_url: 'http://127.0.0.1:1234/v1',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'none', model: '',
+      headers: {}, params: {}, enabled: true, stream_usage: false,
+    },
+    vllm: {
+      name: 'vLLM (local)', protocol: 'openai', base_url: 'http://127.0.0.1:8000/v1',
+      request_path: '/chat/completions', models_path: '/models', auth_mode: 'none', model: '',
       headers: {}, params: {}, enabled: true, stream_usage: false,
     },
     ollama: {
@@ -636,6 +676,7 @@
     $('#page-content').innerHTML = `<div class="page-wrap">
       <div class="page-title-row"><div><div class="page-kicker">СБОРКА ЗАПРОСА · ${state.currentMode === 'dnd' ? 'D&D' : 'ROLEPLAY'}</div><h1 class="page-title">Prompt studio</h1><p class="page-description">Порядок блоков определяет структуру системного контекста. Настройки и промты хранятся отдельно для каждого режима. Переменные автоматически подставляют данные текущего персонажа, кампании и игрока.</p></div><div style="display:flex;gap:7px"><button class="secondary-button" id="reset-prompts">Сбросить порядок</button><button class="primary-button" id="add-prompt">+ Блок промта</button></div></div>
       <div class="prompt-stack" id="prompt-stack">${prompts.map((p, index) => `<article class="prompt-card" data-prompt-card="${esc(p.id)}"><div class="prompt-card-head"><input type="checkbox" data-prompt-field="enabled" ${p.enabled ? 'checked' : ''} title="Включить блок"><input type="text" data-prompt-field="name" value="${esc(p.name)}" aria-label="Название блока"><select class="prompt-role" data-prompt-field="role"><option value="system" ${p.role==='system'?'selected':''}>System</option><option value="user" ${p.role==='user'?'selected':''}>User</option><option value="assistant" ${p.role==='assistant'?'selected':''}>Assistant</option></select><div class="prompt-actions"><button type="button" data-prompt-move="up" title="Выше">↑</button><button type="button" data-prompt-move="down" title="Ниже">↓</button><button type="button" data-prompt-remove title="Удалить">×</button></div></div><textarea data-prompt-field="content">${esc(p.content)}</textarea><div class="field-note">Блок ${index + 1} · ${p.enabled ? 'будет добавлен в запрос' : 'отключён'}</div></article>`).join('')}</div>
+      <div class="prompt-preset-row" style="display:flex;gap:8px;align-items:center;margin:14px 0;flex-wrap:wrap"><select id="prompt-preset-select" aria-label="Готовые наборы промтов" style="min-width:240px"><option value="">Загружаем наборы…</option></select><button class="secondary-button" id="import-prompt-preset" type="button">Загрузить набор</button><span class="field-note">Заменит блоки текущего режима после подтверждения.</span></div>
       <div class="api-actions"><button class="primary-button" id="save-prompts">Сохранить порядок и промты</button><span class="api-message">Изменения применятся к следующим сообщениям.</span></div>
       <div class="api-warning">Переменные: <code>{{char}}</code>, <code>{{user}}</code>, <code>{{user_persona}}</code>, <code>{{character_context}}</code>, <code>{{campaign_context}}</code>. Включённые записи лорбука добавляются отдельно по совпадению ключевых слов.</div>
     </div>`;
@@ -645,7 +686,22 @@
       article.innerHTML = `<div class="prompt-card-head"><input type="checkbox" data-prompt-field="enabled" checked><input type="text" data-prompt-field="name" value="Новый блок"><select class="prompt-role" data-prompt-field="role"><option value="system">System</option><option value="user">User</option><option value="assistant">Assistant</option></select><div class="prompt-actions"><button type="button" data-prompt-move="up">↑</button><button type="button" data-prompt-move="down">↓</button><button type="button" data-prompt-remove>×</button></div></div><textarea data-prompt-field="content" placeholder="Инструкция для модели…"></textarea>`;
       stack.append(article); wirePromptCard(article);
     });
-    $$('#prompt-stack .prompt-card').forEach(wirePromptCard);
+    $('#prompt-stack .prompt-card').forEach(wirePromptCard);
+    api('/api/prompt-presets').then((presets) => {
+      const relevant = presets.filter((preset) => preset.mode === state.currentMode);
+      $('#prompt-preset-select').innerHTML = '<option value="">Выбери готовый набор…</option>' +
+        relevant.map((preset) => `<option value="${esc(preset.id)}">${esc(preset.name)} · ${preset.prompt_count} блоков</option>`).join('');
+    }).catch(() => { $('#prompt-preset-select').innerHTML = '<option value="">Каталог недоступен</option>'; });
+    $('#import-prompt-preset').addEventListener('click', async () => {
+      const presetId = $('#prompt-preset-select').value;
+      if (!presetId) { toast('Сначала выбери набор промтов.', 'error'); return; }
+      if (!confirm('Заменить текущие промты этого режима выбранным набором? Текущие блоки будут заменены.')) return;
+      try {
+        state.data.prompts = await api('/api/prompts/import', { method: 'POST', body: JSON.stringify({ preset_id: presetId, mode: state.currentMode, replace: true }) });
+        state.data.prompts_by_mode[state.currentMode] = state.data.prompts;
+        renderPage(); toast('Набор промтов загружен.');
+      } catch (error) { toast(error.message, 'error'); }
+    });
     $('#save-prompts').addEventListener('click', async () => {
       const payload = $$('#prompt-stack .prompt-card').map((card, index) => ({
         id: card.dataset.promptCard.startsWith('new-') ? null : card.dataset.promptCard,
@@ -685,17 +741,17 @@
     $('#page-content').innerHTML = `<div class="page-wrap">
       <div class="page-title-row"><div><div class="page-kicker">ПОДКЛЮЧЕНИЕ МОДЕЛЕЙ</div><h1 class="page-title">API connections</h1><p class="page-description">Профили хранят адреса, модели, заголовки и параметры. Секреты остаются на локальном backend и не передаются в интерфейс браузера.</p></div><button class="primary-button" id="add-api-profile">+ Новый профиль</button></div>
       <div class="api-layout">
-        <aside class="api-list-panel"><div class="api-list-heading">СОХРАНЁННЫЕ ПРОФИЛИ</div>${profileList || '<div class="inspector-empty">Профилей пока нет. Добавь один из шаблонов ниже.</div>'}<div class="api-template-grid"><div class="api-list-heading" style="padding:3px 1px">БЫСТРОЕ ДОБАВЛЕНИЕ</div><button data-api-template="openai">+ OpenAI</button><button data-api-template="openrouter">+ OpenRouter</button><button data-api-template="deepseek">+ DeepSeek</button><button data-api-template="anthropic">+ Anthropic</button><button data-api-template="groq">+ Groq</button><button data-api-template="mistral">+ Mistral</button><button data-api-template="together">+ Together AI</button><button data-api-template="ollama">+ Ollama local</button><button data-api-template="custom">+ OpenAI-compatible / локальный</button></div></aside>
+        <aside class="api-list-panel"><div class="api-list-heading">СОХРАНЁННЫЕ ПРОФИЛИ</div>${profileList || '<div class="inspector-empty">Профилей пока нет. Добавь один из шаблонов ниже.</div>'}<div class="api-template-grid"><div class="api-list-heading" style="padding:3px 1px">БЫСТРОЕ ДОБАВЛЕНИЕ</div><button data-api-template="openai">+ OpenAI</button><button data-api-template="openrouter">+ OpenRouter</button><button data-api-template="deepseek">+ DeepSeek</button><button data-api-template="anthropic">+ Anthropic</button><button data-api-template="groq">+ Groq</button><button data-api-template="mistral">+ Mistral</button><button data-api-template="together">+ Together AI</button><button data-api-template="fireworks">+ Fireworks</button><button data-api-template="sambanova">+ SambaNova</button><button data-api-template="siliconflow">+ SiliconFlow</button><button data-api-template="cerebras">+ Cerebras</button><button data-api-template="xai">+ xAI / Grok</button><button data-api-template="gemini">+ Google Gemini</button><button data-api-template="ollama">+ Ollama</button><button data-api-template="lmstudio">+ LM Studio</button><button data-api-template="vllm">+ vLLM</button><button data-api-template="custom">+ OpenAI-compatible / локальный</button></div></aside>
         <section class="form-panel">
           <div class="form-panel-header"><div><h3>${esc(profile.name || 'Новый профиль')}</h3><p>${profile.id ? (profile.has_api_key ? 'Секрет сохранён · поле ключа оставь пустым, чтобы не менять его' : 'Профиль сохранён') : 'Новый профиль подключения'}</p></div>${profile.id ? `<button class="danger-button" id="delete-api-profile">Удалить</button>` : ''}</div>
           <form id="api-profile-form"><div class="form-grid">
             <div class="field"><label>Название профиля</label><input name="name" required value="${esc(profile.name || '')}" placeholder="Например, OpenRouter main"></div>
-            <div class="field"><label>Тип протокола</label><select name="protocol"><option value="openai" ${profile.protocol==='openai'?'selected':''}>OpenAI-compatible</option><option value="anthropic" ${profile.protocol==='anthropic'?'selected':''}>Anthropic Messages</option></select></div>
+            <div class="field"><label>Тип протокола</label><select name="protocol"><option value="openai" ${profile.protocol==='openai'?'selected':''}>OpenAI-compatible</option><option value="anthropic" ${profile.protocol==='anthropic'?'selected':''}>Anthropic Messages</option><option value="gemini" ${profile.protocol==='gemini'?'selected':''}>Google Gemini API</option></select></div>
             <div class="field full"><label>Base URL / Endpoint</label><input name="base_url" required value="${esc(profile.base_url || '')}" placeholder="https://api.example.com/v1"><span class="field-note">Укажи базовый адрес. Полный путь запроса задаётся отдельно ниже.</span></div>
-            <div class="field"><label>Путь запроса</label><input name="request_path" value="${esc(profile.request_path || (profile.protocol==='anthropic'?'/messages':'/chat/completions'))}" placeholder="/chat/completions"></div>
+            <div class="field"><label>Путь запроса</label><input name="request_path" value="${esc(profile.request_path || (profile.protocol==='anthropic'?'/messages':(profile.protocol==='gemini'?'/models/{model}:generateContent':'/chat/completions')))}" placeholder="/chat/completions"></div>
             <div class="field"><label>Путь списка моделей</label><input name="models_path" value="${esc(profile.models_path || '/models')}" placeholder="/models"></div>
             <div class="field full"><label>Идентификатор модели</label><div style="display:flex;gap:7px"><input name="model" id="api-model-input" list="api-model-list" value="${esc(profile.model || '')}" placeholder="Например: vendor/model-name" style="flex:1"><datalist id="api-model-list"></datalist><button class="secondary-button" type="button" id="fetch-models">Список моделей</button></div><div id="api-model-browser" class="model-browser"></div>${profile.model_metadata ? `<div class="field-note">Кэш метаданных выбранной модели: ${profile.model_metadata.context_length ? `${Number(profile.model_metadata.context_length).toLocaleString('ru-RU')} токенов контекста` : 'контекст неизвестен'}${profile.model_metadata.max_output_tokens ? ` · до ${Number(profile.model_metadata.max_output_tokens).toLocaleString('ru-RU')} выходных токенов` : ''}. Лимиты будут учтены при отправке запроса.</div>` : ''}<span class="field-note">Каталог может дополнительно показать контекст, лимит ответа, цену и поддерживаемые параметры. Если endpoint не поддерживает /models, введи ID вручную.</span></div>
-            <div class="field"><label>Авторизация</label><select name="auth_mode"><option value="bearer" ${profile.auth_mode==='bearer'?'selected':''}>Bearer token</option><option value="x-api-key" ${profile.auth_mode==='x-api-key'?'selected':''}>x-api-key (Anthropic)</option><option value="api-key-header" ${profile.auth_mode==='api-key-header'?'selected':''}>api-key header</option><option value="none" ${profile.auth_mode==='none'?'selected':''}>Без ключа / кастомные заголовки</option></select></div>
+            <div class="field"><label>Авторизация</label><select name="auth_mode"><option value="bearer" ${profile.auth_mode==='bearer'?'selected':''}>Bearer token</option><option value="x-api-key" ${profile.auth_mode==='x-api-key'?'selected':''}>x-api-key (Anthropic)</option><option value="api-key-header" ${profile.auth_mode==='api-key-header'?'selected':''}>api-key header</option><option value="google-api-key" ${profile.auth_mode==='google-api-key'?'selected':''}>x-goog-api-key (Gemini)</option><option value="none" ${profile.auth_mode==='none'?'selected':''}>Без ключа / кастомные заголовки</option></select></div>
             <div class="field"><label>API key / Secret</label><input name="api_key" type="password" autocomplete="new-password" placeholder="${profile.has_api_key ? 'Сохранён. Пустое поле оставит прежний ключ.' : 'Вставь API-ключ'}"><span class="field-note">Ключ не отображается после сохранения.</span></div>
             <div class="field full"><label>Дополнительные HTTP-заголовки (JSON)</label><textarea name="headers" spellcheck="false" placeholder='{"HTTP-Referer":"http://127.0.0.1:8765"}'>${esc(JSON.stringify(profile.headers || {}, null, 2))}</textarea><span class="field-note">В значениях можно использовать <code>{{api_key}}</code> и <code>{{model}}</code>. Для заголовков с токенами используй API key + <code>{{api_key}}</code>, не вставляй секрет прямо в JSON.</span></div>
             <div class="field full check-row"><label><input type="checkbox" name="stream_usage" ${profile.stream_usage !== false ? 'checked' : ''}> Запрашивать token usage в OpenAI-compatible stream</label><span class="field-note">OpenAI и DeepSeek поддерживают usage в streaming. У OpenRouter и Anthropic данные приходят автоматически; для локальных/кастомных endpoint включай только при поддержке.</span></div>
@@ -799,6 +855,10 @@
         <div class="field"><label>Лорбук</label><input name="lore_budget_tokens" type="number" min="0" max="100000" step="100" value="${esc(c.lore_budget_tokens ?? 1600)}"></div>
         <div class="field"><label>Интервал сводки (сообщения)</label><input name="summary_every" type="number" min="4" max="200" step="1" value="${esc(c.summary_every ?? 16)}"></div>
         <div class="field"><label>Лимит токенов сводки</label><input name="summary_max_tokens" type="number" min="64" max="4000" step="1" value="${esc(c.summary_max_tokens ?? 650)}"></div>
+        <div class="field"><label>Максимум сообщений в истории</label><input name="recent_max_messages" type="number" min="0" max="1000" step="1" value="${esc(c.recent_max_messages ?? 100)}"><span class="field-note">0 — без ограничения количества, действует бюджет токенов.</span></div>
+        <div class="field"><label>Старые фрагменты на один запрос</label><input name="recall_max_messages" type="number" min="0" max="100" step="1" value="${esc(c.recall_max_messages ?? 5)}"><span class="field-note">0 — отключить поиск старой истории.</span></div>
+        <div class="field"><label>Оставлять свежих сообщений вне сводки</label><input name="summary_keep_recent" type="number" min="2" max="100" step="1" value="${esc(c.summary_keep_recent ?? 4)}"><span class="field-note">Эти сообщения не попадут в долгосрочную сводку.</span></div>
+        <div class="field full"><label>Дополнительные параметры генерации (JSON)</label><textarea name="advanced_params" spellcheck="false" style="min-height:110px">${esc(JSON.stringify(c.advanced_params || {}, null, 2))}</textarea><span class="field-note">Параметры передаются API как есть. Примеры: <code>{"frequency_penalty":0.2,"presence_penalty":0.1,"seed":42,"stop":["END"]}</code>. Поддержка полей зависит от провайдера и модели.</span></div>
         <div class="field full"><label>Модель для памяти (необязательно)</label><select name="memory_provider_id"><option value="">Использовать основной API этой сцены</option>${providers.map(p => `<option value="${esc(p.id)}" ${c.memory_provider_id===p.id?'selected':''}>${esc(p.name)} · ${esc(p.model || '')}</option>`).join('')}</select><span class="field-note">Можно назначить более дешёвую модель для периодического сжатия истории. Это отдельные API-запросы и они тоже могут стоить денег.</span></div>
         <div class="field full check-row"><label><input type="checkbox" name="auto_summary" ${c.auto_summary !== false ? 'checked' : ''}> Автоматически обновлять долгосрочную сводку</label><span class="field-note">Сводка обновляется пакетами, а не после каждого сообщения. Полная переписка сохраняется.</span></div>
         <div class="field full"><button class="primary-button" type="submit">Сохранить настройки ${mode === 'dnd' ? 'D&D' : 'Roleplay'}</button></div>
@@ -816,6 +876,8 @@
       new FormData(form).forEach((value, key) => { values[key] = value; });
       values.auto_summary = $('input[name="auto_summary"]', form).checked;
       try {
+        values.advanced_params = JSON.parse(values.advanced_params || "{}");
+        if (!values.advanced_params || typeof values.advanced_params !== "object" || Array.isArray(values.advanced_params)) throw new Error("Параметры генерации должны быть JSON-объектом.");
         const config = await api(`/api/mode-settings/${mode}`, { method: 'POST', body: JSON.stringify({ values }) });
         state.data.mode_settings[mode] = config;
         toast(`Настройки ${mode === 'dnd' ? 'D&D' : 'Roleplay'} сохранены.`);

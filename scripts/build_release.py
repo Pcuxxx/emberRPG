@@ -18,7 +18,7 @@ DEFAULT_FILES = [
     "requirements.txt", "requirements-dev.txt", "pyproject.toml",
     ".gitignore", ".gitattributes", "start_windows.bat", "start_linux.sh",
 ]
-DEFAULT_DIRS = ["static", "docs", "tests", "scripts", ".github"]
+DEFAULT_DIRS = ["static", "presets", "docs", "tests", "scripts", ".github"]
 
 
 def project_version() -> str:
