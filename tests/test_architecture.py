@@ -199,13 +199,13 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.2.2")
+        self.assertEqual(response.json()["version"], "0.3.0")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("STORY &amp; CAMPAIGN STUDIO", response.text)
-        self.assertIn("v0.2.2", response.text)
+        self.assertIn("v0.3.0", response.text
 
     def test_roleplay_and_dnd_chats_use_separate_modes(self):
         roleplay = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Scene"})
@@ -276,3 +276,39 @@ class APIIntegrationTests(TemporaryDatabaseCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExtendedSettingsTests(TemporaryDatabaseCase):
+    def test_advanced_generation_and_history_limits_are_persisted(self):
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            response = client.post("/api/mode-settings/roleplay", json={"values": {
+                "advanced_params": {"frequency_penalty": 0.2, "seed": 42, "stop": ["END"]},
+                "recent_max_messages": 42, "recall_max_messages": 8, "summary_keep_recent": 6,
+            }})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["advanced_params"]["seed"], 42)
+            self.assertEqual(response.json()["recent_max_messages"], 42)
+            self.assertEqual(response.json()["recall_max_messages"], 8)
+            self.assertEqual(response.json()["summary_keep_recent"], 6)
+
+    def test_unsafe_advanced_generation_envelope_fields_are_rejected(self):
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            response = client.post("/api/mode-settings/roleplay", json={"values": {
+                "advanced_params": {"messages": [{"role": "system", "content": "override"}]}
+            }})
+            self.assertEqual(response.status_code, 400)
+
+    def test_prompt_catalog_and_import_are_mode_scoped(self):
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            catalog = client.get("/api/prompt-presets")
+            self.assertEqual(catalog.status_code, 200)
+            self.assertTrue(any(item["id"] == "roleplay-adult-romance" for item in catalog.json()))
+            bad = client.post("/api/prompts/import", json={
+                "preset_id": "roleplay-adult-romance", "mode": "dnd", "replace": True
+            })
+            self.assertEqual(bad.status_code, 400)
+            good = client.post("/api/prompts/import", json={
+                "preset_id": "roleplay-adult-romance", "mode": "roleplay", "replace": True
+            })
+            self.assertEqual(good.status_code, 200)
+            self.assertTrue(any("Adults only" in item["name"] for item in good.json()))

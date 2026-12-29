@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from urllib.parse import parse_qs, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit, urlunsplit
 from typing import Any, AsyncIterator
 
 import httpx
@@ -46,6 +46,8 @@ def request_headers(provider: dict[str, Any]) -> dict[str, str]:
     auth_mode = provider.get("auth_mode", "bearer")
     if api_key and auth_mode == "bearer":
         headers["Authorization"] = f"Bearer {api_key}"
+    elif api_key and auth_mode == "google-api-key":
+        headers["x-goog-api-key"] = api_key
     elif api_key and auth_mode == "x-api-key":
         headers["x-api-key"] = api_key
         headers.setdefault("anthropic-version", "2023-06-01")
@@ -122,7 +124,85 @@ def build_anthropic_payload(
     # the primary control exposed by Ember RPG for this protocol.
     if "temperature" in generation:
         payload["temperature"] = float(generation["temperature"])
+    for key, value in generation.items():
+        if key not in {"temperature", "top_p", "max_tokens", "model", "messages", "stream"}:
+            payload[key] = value
     return payload
+
+def _gemini_url(provider: dict[str, Any], *, stream: bool) -> str:
+    model = quote(str(provider.get("model") or ""), safe="")
+    default_path = "/models/{model}:streamGenerateContent" if stream else "/models/{model}:generateContent"
+    path = str(provider.get("request_path") or default_path).replace("{model}", model)
+    if stream and path.endswith(":generateContent"):
+        path = path[:-len(":generateContent")] + ":streamGenerateContent"
+    elif not stream and path.endswith(":streamGenerateContent"):
+        path = path[:-len(":streamGenerateContent")] + ":generateContent"
+    url = endpoint(str(provider["base_url"]), path)
+    if stream and "alt=sse" not in url:
+        url += ("&" if "?" in url else "?") + "alt=sse"
+    return url
+
+
+def build_gemini_payload(
+    provider: dict[str, Any], messages: list[dict[str, str]], generation: dict[str, Any], *, stream: bool
+) -> dict[str, Any]:
+    """Translate the internal chat format to Gemini generateContent."""
+    payload = _provider_params(provider)
+    contents: list[dict[str, Any]] = []
+    system_parts: list[dict[str, str]] = []
+    for message in messages:
+        role = str(message.get("role") or "user")
+        content = str(message.get("content") or "")
+        if not content:
+            continue
+        if role == "system":
+            system_parts.append({"text": content})
+            continue
+        gemini_role = "model" if role == "assistant" else "user"
+        if contents and contents[-1]["role"] == gemini_role:
+            contents[-1]["parts"].append({"text": content})
+        else:
+            contents.append({"role": gemini_role, "parts": [{"text": content}]})
+    if not contents or contents[0]["role"] != "user":
+        contents.insert(0, {"role": "user", "parts": [{"text": "Begin the scene."}]})
+
+    generation_config = dict(payload.get("generationConfig") or {})
+    aliases = {
+        "temperature": "temperature", "top_p": "topP", "top_k": "topK",
+        "max_tokens": "maxOutputTokens", "max_output_tokens": "maxOutputTokens",
+        "stop": "stopSequences", "stop_sequences": "stopSequences",
+        "frequency_penalty": "frequencyPenalty", "presence_penalty": "presencePenalty",
+        "candidate_count": "candidateCount", "response_mime_type": "responseMimeType",
+        "response_schema": "responseSchema", "thinking_config": "thinkingConfig",
+    }
+    direct_fields = {
+        "temperature", "topP", "topK", "maxOutputTokens", "stopSequences", "seed",
+        "frequencyPenalty", "presencePenalty", "candidateCount", "responseMimeType",
+        "responseSchema", "thinkingConfig", "mediaResolution",
+    }
+    for key, value in generation.items():
+        target = aliases.get(key, key if key in direct_fields else None)
+        if target:
+            generation_config[target] = value
+    if isinstance(generation_config.get("stopSequences"), str):
+        generation_config["stopSequences"] = [generation_config["stopSequences"]]
+
+    payload["contents"] = contents
+    if system_parts:
+        payload["systemInstruction"] = {"parts": system_parts}
+    if generation_config:
+        payload["generationConfig"] = generation_config
+    return payload
+
+
+def _gemini_text(body: dict[str, Any]) -> str:
+    candidates = body.get("candidates") or []
+    if not candidates or not isinstance(candidates[0], dict):
+        return ""
+    content = candidates[0].get("content") or {}
+    parts = content.get("parts") or []
+    return "".join(str(part.get("text") or "") for part in parts if isinstance(part, dict))
+
 
 def _extract_error(response: httpx.Response) -> str:
     detail = response.text[:1200]
@@ -144,7 +224,13 @@ async def test_provider(provider: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "message": "Укажи идентификатор модели перед проверкой."}
     protocol = provider.get("protocol", "openai")
     headers = request_headers(provider)
-    if protocol == "anthropic":
+    if protocol == "gemini":
+        url = _gemini_url(provider, stream=False)
+        payload = build_gemini_payload(provider, [
+            {"role": "system", "content": "Return the exact text OK."},
+            {"role": "user", "content": "Return exactly: OK"},
+        ], {"max_tokens": 12, "temperature": 0}, stream=False)
+    elif protocol == "anthropic":
         url = endpoint(provider["base_url"], provider.get("request_path") or "/messages")
         headers.setdefault("anthropic-version", "2023-06-01")
         payload = {
@@ -207,12 +293,46 @@ async def fetch_models(provider: dict[str, Any]) -> dict[str, Any]:
     base = endpoint(provider["base_url"], provider.get("models_path") or "/models")
     protocol = provider.get("protocol", "openai")
     is_openrouter = "openrouter.ai" in str(provider.get("base_url", "")).casefold()
+    is_gemini = protocol == "gemini"
     models_by_id: dict[str, dict[str, Any]] = {}
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
             url = base
-            if protocol == "anthropic":
-                # Anthropic's catalogue uses cursor pagination.
+            if is_gemini:
+                # Gemini model names use "models/" prefixes and page tokens.
+                params: dict[str, str] = {"pageSize": "1000"}
+                for _ in range(10):
+                    response = await client.get(url, headers=headers, params=params)
+                    response.raise_for_status()
+                    body = response.json()
+                    items = body.get("models", []) if isinstance(body, dict) else []
+                    if not isinstance(items, list):
+                        break
+                    for item in items:
+                        if not isinstance(item, dict):
+                            continue
+                        methods = item.get("supportedGenerationMethods") or []
+                        if methods and "generateContent" not in methods:
+                            continue
+                        raw_id = str(item.get("name") or item.get("id") or "")
+                        model_id = raw_id.removeprefix("models/")
+                        if not model_id:
+                            continue
+                        models_by_id[model_id] = {
+                            "id": model_id,
+                            "name": str(item.get("displayName") or model_id),
+                            "context_length": item.get("inputTokenLimit"),
+                            "max_output_tokens": item.get("outputTokenLimit"),
+                            "description": str(item.get("description") or "")[:500],
+                            "supported_parameters": methods,
+                            "deprecated": False,
+                        }
+                    page_token = body.get("nextPageToken") if isinstance(body, dict) else None
+                    if not page_token:
+                        break
+                    params = {"pageSize": "1000", "pageToken": str(page_token)}
+            elif protocol == "anthropic":
+                # Anthropic's catalogue uses cursor pagination:
                 headers.setdefault("anthropic-version", "2023-06-01")
                 params: dict[str, str] = {"limit": "1000"}
                 for _ in range(5):
@@ -272,16 +392,20 @@ async def fetch_models(provider: dict[str, Any]) -> dict[str, Any]:
 def _normalize_usage(usage: Any) -> dict[str, Any]:
     if not isinstance(usage, dict):
         return {}
-    prompt = usage.get("prompt_tokens", usage.get("input_tokens"))
-    completion = usage.get("completion_tokens", usage.get("output_tokens"))
+    prompt = usage.get("prompt_tokens", usage.get("input_tokens", usage.get("promptTokenCount")))
+    completion = usage.get("completion_tokens", usage.get("output_tokens", usage.get("candidatesTokenCount")))
     cached = None
     reasoning = None
     prompt_details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}
     completion_details = usage.get("completion_tokens_details") or usage.get("output_tokens_details") or {}
     if isinstance(prompt_details, dict):
         cached = prompt_details.get("cached_tokens", prompt_details.get("cache_read_input_tokens"))
+    if cached is None:
+        cached = usage.get("cachedContentTokenCount")
     if isinstance(completion_details, dict):
         reasoning = completion_details.get("reasoning_tokens")
+    if reasoning is None:
+        reasoning = usage.get("thoughtsTokenCount")
     # Anthropic reports cache accounting on the usage object itself.
     if cached is None:
         cached = usage.get("cache_read_input_tokens")
@@ -296,7 +420,7 @@ def _normalize_usage(usage: Any) -> dict[str, Any]:
         "input_tokens": prompt,
         "reported_input_tokens": uncached_prompt,
         "output_tokens": completion,
-        "total_tokens": usage.get("total_tokens") or (prompt + completion if isinstance(prompt, int) and isinstance(completion, int) else None),
+        "total_tokens": usage.get("total_tokens", usage.get("totalTokenCount")) or (prompt + completion if isinstance(prompt, int) and isinstance(completion, int) else None),
         "cached_tokens": cached,
         "cache_creation_input_tokens": cache_created,
         "reasoning_tokens": reasoning,
@@ -311,6 +435,35 @@ async def stream_completion_events(
 ) -> AsyncIterator[dict[str, Any]]:
     protocol = provider.get("protocol", "openai")
     headers = request_headers(provider)
+    if protocol == "gemini":
+        url = _gemini_url(provider, stream=True)
+        payload = build_gemini_payload(provider, messages, generation, stream=True)
+        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+            async with client.stream("POST", url, headers=headers, json=payload) as response:
+                if response.status_code >= 400:
+                    detail = (await response.aread()).decode("utf-8", "replace")[:1200]
+                    raise RuntimeError(f"HTTP {response.status_code}: {detail}")
+                usage: dict[str, Any] = {}
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    raw = line[5:].strip()
+                    if not raw:
+                        continue
+                    try:
+                        event = json.loads(raw)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(event.get("error"), dict):
+                        raise RuntimeError(event["error"].get("message", "Gemini stream error"))
+                    text = _gemini_text(event)
+                    if text:
+                        yield {"type": "delta", "text": text}
+                    if isinstance(event.get("usageMetadata"), dict):
+                        usage.update(event["usageMetadata"])
+                if usage:
+                    yield {"type": "usage", "usage": _normalize_usage(usage)}
+        return
     if protocol == "anthropic":
         url = endpoint(provider["base_url"], provider.get("request_path") or "/messages")
         payload = build_anthropic_payload(provider, messages, generation, stream=True)
@@ -412,7 +565,10 @@ async def complete_text(provider: dict[str, Any], messages: list[dict[str, str]]
     """Non-stream request for memory summarization and maintenance tasks."""
     protocol = provider.get("protocol", "openai")
     headers = request_headers(provider)
-    if protocol == "anthropic":
+    if protocol == "gemini":
+        url = _gemini_url(provider, stream=False)
+        payload = build_gemini_payload(provider, messages, generation, stream=False)
+    elif protocol == "anthropic":
         url = endpoint(provider["base_url"], provider.get("request_path") or "/messages")
         payload = build_anthropic_payload(provider, messages, generation, stream=False)
     else:
@@ -423,8 +579,12 @@ async def complete_text(provider: dict[str, Any], messages: list[dict[str, str]]
     if response.status_code >= 400:
         raise RuntimeError(f"HTTP {response.status_code}: {_extract_error(response)}")
     body = response.json()
-    if protocol == "anthropic":
+    if protocol == "gemini":
+        content = _gemini_text(body)
+        usage = _normalize_usage(body.get("usageMetadata", {}))
+    elif protocol == "anthropic":
         content = "".join(block.get("text", "") for block in body.get("content", []) if block.get("type") == "text")
+        usage = _normalize_usage(body.get("usage", {}))
     else:
         choices = body.get("choices", [])
         content = ""
@@ -435,4 +595,5 @@ async def complete_text(provider: dict[str, Any], messages: list[dict[str, str]]
                 content = content_value
             elif isinstance(content_value, list):
                 content = "".join(part.get("text", "") for part in content_value if isinstance(part, dict))
-    return {"text": content, "model": body.get("model", provider.get("model", "")), "usage": _normalize_usage(body.get("usage", {}))}
+    normalized_usage = usage if protocol in {"anthropic", "gemini"} else _normalize_usage(body.get("usage", {}))
+    return {"text": content, "model": body.get("model", provider.get("model", "")), "usage": normalized_usage}

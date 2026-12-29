@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import roll_expression
-from providers import split_anthropic_messages, build_openai_payload
+from providers import split_anthropic_messages, build_openai_payload, build_gemini_payload, _normalize_usage
 
 
 class DiceTests(unittest.TestCase):
@@ -49,3 +49,37 @@ class ProviderFormatTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GeminiProviderTests(unittest.TestCase):
+    def test_gemini_payload_maps_roles_and_generation_fields(self):
+        payload = build_gemini_payload(
+            {"model": "gemini-test", "params_json": '{"safetySettings":[{"category":"HARM_CATEGORY_HARASSMENT","threshold":"BLOCK_NONE"}]}'},
+            [
+                {"role": "system", "content": "Stay in character."},
+                {"role": "user", "content": "Start."},
+                {"role": "assistant", "content": "The door opens."},
+                {"role": "user", "content": "I enter."},
+            ],
+            {"temperature": 0.7, "top_p": 0.9, "max_tokens": 1024, "top_k": 40, "stop": ["END"]},
+            stream=True,
+        )
+        self.assertEqual(payload["systemInstruction"]["parts"][0]["text"], "Stay in character.")
+        self.assertEqual([turn["role"] for turn in payload["contents"]], ["user", "model", "user"])
+        self.assertEqual(payload["generationConfig"]["topP"], 0.9)
+        self.assertEqual(payload["generationConfig"]["maxOutputTokens"], 1024)
+        self.assertEqual(payload["generationConfig"]["topK"], 40)
+        self.assertEqual(payload["generationConfig"]["stopSequences"], ["END"])
+        self.assertIn("safetySettings", payload)
+        self.assertNotIn("stream", payload)
+
+    def test_gemini_usage_is_normalized(self):
+        usage = _normalize_usage({
+            "promptTokenCount": 100, "candidatesTokenCount": 25, "totalTokenCount": 125,
+            "cachedContentTokenCount": 10, "thoughtsTokenCount": 5,
+        })
+        self.assertEqual(usage["input_tokens"], 100)
+        self.assertEqual(usage["output_tokens"], 25)
+        self.assertEqual(usage["total_tokens"], 125)
+        self.assertEqual(usage["cached_tokens"], 10)
+        self.assertEqual(usage["reasoning_tokens"], 5)
