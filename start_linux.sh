@@ -1,38 +1,28 @@
-name: Release
+#!/usr/bin/env bash
+set -Eeuo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
 
-on:
-  push:
-    tags:
-      - "v*"
+PYTHON=""
+for candidate in python3.11 python3 python; do
+  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+    PYTHON="$candidate"
+    break
+  fi
+done
 
-permissions:
-  contents: write
+if [[ -z "$PYTHON" ]]; then
+  echo "Python 3.11 or newer was not found. Install it and run this script again." >&2
+  exit 1
+fi
 
-jobs:
-  build-and-release:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Install dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements.txt
-      - name: Run checks
-        run: |
-          python -m compileall -q .
-          node --check static/app.js
-          python -m unittest discover -s tests -v
-      - name: Build archives
-        run: python scripts/build_release.py --version "${GITHUB_REF_NAME#v}"
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          files: |
-            dist/EmberRPG-*.zip
-            dist/EmberRPG-*.tar.gz
-            dist/SHA256SUMS.txt
+if [[ ! -x ".venv/bin/python" ]]; then
+  echo "Creating a private Python environment for the first launch..."
+  "$PYTHON" -m venv .venv
+fi
+
+if ! .venv/bin/python -c 'import fastapi, uvicorn, httpx, cryptography, multipart' >/dev/null 2>&1; then
+  echo "Installing or repairing missing application dependencies..."
+  .venv/bin/python -m pip install --disable-pip-version-check --no-warn-script-location -r requirements.txt
+fi
+
+exec .venv/bin/python run.py
