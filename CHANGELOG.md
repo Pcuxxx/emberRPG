@@ -1,3 +1,15 @@
+## 0.4.1 — 2026-12-30
+
+### Changed
+- Automatic reply translation now uses Google's public web Translate endpoint instead of sending a second request to the configured AI model.
+- Translation no longer consumes AI-provider tokens or adds model cost. The original reply remains stored and visible.
+- Replaced the previous generated-looking icon with a hand-refined, compact Ember mark in SVG; the browser icon and in-app brand use the same asset.
+- Updated static asset cache keys.
+
+### Notes
+- The no-key Google web endpoint is an undocumented interface, not the supported Cloud Translation API. It may change or rate-limit requests; failed translation leaves the original answer intact.
+- Google Cloud Translation separately lists a free monthly quota for its supported API, but that service requires a Google Cloud project and credentials.
+
 ## 0.4.0 — 2026-12-30
 
 ### Added

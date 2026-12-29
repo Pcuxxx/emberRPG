@@ -18,10 +18,11 @@ from context_builder import build_context, memory_snapshot, messages_to_summariz
 from database import DND_PROMPTS, MODES, ROLEPLAY_PROMPTS, db, init_db, new_id, row_dict, utc_now
 from providers import complete_text, fetch_models, safe_provider, stream_completion_events, test_provider
 from security import encrypt_secret
+from google_translate import translate_with_google
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 
 @asynccontextmanager
@@ -1105,39 +1106,13 @@ async def send_message(chat_id: str, item: SendInput):
             if settings.get("auto_translate", "false").strip().lower() == "true" and full_text:
                 yield f"event: translation_start\ndata: {json.dumps({'message': f'Перевожу ответ на {translation_language}…'}, ensure_ascii=False)}\n\n"
                 try:
-                    translated = await complete_text(
-                        provider,
-                        [
-                            {
-                                "role": "system",
-                                "content": (
-                                    f"Ты профессиональный переводчик. Переведи весь текст на {translation_language}. "
-                                    "Сохраняй смысл, стиль персонажей, имена собственные, факты, разметку Markdown и порядок абзацев. "
-                                    "Не сокращай, не пересказывай и не добавляй комментарии. Кодовые блоки, inline code, URL, "
-                                    "переменные в фигурных скобках и технические идентификаторы оставляй без изменений. "
-                                    "Верни только полный перевод."
-                                ),
-                            },
-                            {"role": "user", "content": full_text},
-                        ],
-                        {
-                            "temperature": 0.15,
-                            "top_p": 1.0,
-                            "max_tokens": min(32000, max(1200, int(config.get("max_tokens", 1800)) * 2)),
-                        },
+                    translated_text = await translate_with_google(
+                        original_text,
+                        target_language=translation_language,
                     )
-                    translated_text = str(translated.get("text") or "").strip()
                     if translated_text:
                         full_text = translated_text
                         did_translate = full_text != original_text
-                        translation_usage = translated.get("usage") or {}
-                        if translation_usage:
-                            usage = usage or {}
-                            for key in ("input_tokens", "output_tokens", "total_tokens", "cached_tokens", "reasoning_tokens"):
-                                if translation_usage.get(key) is not None:
-                                    usage[key] = int(usage.get(key) or 0) + int(translation_usage.get(key) or 0)
-                            if translation_usage.get("cost_usd") is not None:
-                                usage["cost_usd"] = float(usage.get("cost_usd") or 0) + float(translation_usage["cost_usd"])
                         if did_translate:
                             yield f"event: translation\ndata: {json.dumps({'text': full_text, 'language': translation_language}, ensure_ascii=False)}\n\n"
                 except Exception as translation_error:
