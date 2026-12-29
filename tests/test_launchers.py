@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -25,6 +26,41 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("pip install", windows)
         self.assertIn("pip install", linux)
 
+    def test_application_collection_selectors_never_call_array_methods_on_query_selector(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        bad = re.findall(
+            r"(?<!\$)\$\([^)]*\)\.(?:forEach|map|filter|reduce|some|every|find|flatMap)",
+            source,
+        )
+        self.assertEqual(bad, [])
+
+    def test_new_api_draft_is_not_overwritten_by_first_saved_profile(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        self.assertIn("if (!state.apiEditId && !state.apiDraft && providers.length)", source)
+
+    def test_deleting_a_chat_keeps_the_current_mode(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        self.assertIn("const remaining = state.data.chats.find((chat) => (chat.mode || 'roleplay') === state.currentMode)", source)
+        self.assertIn("else await createDefaultChat(state.currentMode);", source)
+
+    def test_async_page_requests_do_not_update_replaced_views(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        self.assertIn("select?.isConnected || state.page !== 'prompts'", source)
+        self.assertIn("feedback.isConnected || state.page !== 'api'", source)
+        self.assertIn("state.apiEditId !== profileId", source)
+
+    def test_streaming_respects_manual_scroll_position(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        self.assertIn("const wasNearBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 120;", source)
+        self.assertIn("if (wasNearBottom) stream.scrollTop = stream.scrollHeight;", source)
+
+    def test_user_actions_do_not_use_native_browser_dialogs(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        self.assertNotIn("prompt(", source)
+        self.assertNotIn("confirm(", source)
+        self.assertIn("function confirmInApp(", source)
+        self.assertIn("function openDiceModal(", source)
+
     def test_browser_launcher_waits_for_health_endpoint(self):
         source = (ROOT / "run.py").read_text(encoding="utf-8")
         self.assertIn("/api/health", source)
@@ -37,10 +73,35 @@ class LauncherTests(unittest.TestCase):
         self.assertIn('aria-labelledby="modal-title"', source)
         self.assertIn("modalReturnFocus", source)
 
+    def test_collection_selectors_use_query_selector_all(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        accidental_single_selectors = re.findall(
+            r"(?<!\$)\$\([^\n)]*\)\.(?:forEach|map|filter|reduce|some|every|find|flatMap)",
+            source,
+        )
+        self.assertEqual(
+            accidental_single_selectors,
+            [],
+            "Use $$() / querySelectorAll for collection operations.",
+        )
+
     def test_mobile_and_reduced_motion_styles_exist(self):
-        source = (ROOT / "static/theme-022.css").read_text(encoding="utf-8")
-        self.assertIn("@media(max-width:760px)", source)
-        self.assertIn("@media(prefers-reduced-motion:reduce)", source)
+        source = (ROOT / "static/styles.css").read_text(encoding="utf-8")
+        self.assertIn("@media (max-width:820px)", source)
+        self.assertIn("@media (prefers-reduced-motion:reduce)", source)
+
+    def test_application_loads_one_versioned_stylesheet(self):
+        html = (ROOT / "static/index.html").read_text(encoding="utf-8")
+        stylesheets = [line for line in html.splitlines() if 'rel="stylesheet"' in line]
+        self.assertEqual(len(stylesheets), 1)
+        self.assertIn("styles.css?v=0.4.2", stylesheets[0])
+        self.assertNotIn("theme-022.css", html)
+        self.assertNotIn("ember-polish.css", html)
+
+    def test_current_brand_asset_is_the_svg_monogram(self):
+        html = (ROOT / "static/index.html").read_text(encoding="utf-8")
+        self.assertIn('href="/static/icon.svg?v=0.4.2"', html)
+        self.assertIn('src="/static/icon.svg?v=0.4.2"', html)
 
 
 if __name__ == "__main__":

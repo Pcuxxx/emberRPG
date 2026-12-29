@@ -1,3 +1,22 @@
+## 0.4.2 — 2026-12-30
+
+### Fixed
+- Fix application startup crash caused by calling array methods on a single-element DOM query.
+- Keep API-profile drafts intact when saved profiles already exist.
+- Keep scene deletion within the current Roleplay or D&D mode.
+- Prevent stale prompt-catalog and model-catalog requests from writing into replaced pages.
+- Bind streaming responses to the scene and provider that started the request; late responses no longer replace a newly selected scene.
+- Avoid forcing the transcript to the bottom while the user is reading earlier messages.
+- Replace native browser prompts and confirmations with in-app dialogs.
+
+### Changed
+- Consolidate the interface into one stylesheet. Remove the old overlapping theme and polish layers.
+- Simplify surfaces, typography, spacing and controls; remove decorative glow, gradients, sparkle labels and unnecessary card treatments.
+- Replace the previous icon with a compact typographic Ember mark.
+- Use clearer Russian labels for the prompt and API sections.
+
+### Validation
+- Add regression tests for selector errors, stale page updates, API draft creation, mode-safe scene deletion, transcript scrolling, in-app dialogs and the single stylesheet.
 ## 0.4.1 — 2026-12-30
 
 ### Changed

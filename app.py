@@ -22,7 +22,7 @@ from google_translate import translate_with_google
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 
 
 @asynccontextmanager
