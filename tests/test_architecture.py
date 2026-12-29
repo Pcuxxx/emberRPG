@@ -199,13 +199,13 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.2.1")
+        self.assertEqual(response.json()["version"], "0.2.2")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("ROLEPLAY WORKSPACE", response.text)
-        self.assertIn("v0.2.1", response.text)
+        self.assertIn("STORY &amp; CAMPAIGN STUDIO", response.text)
+        self.assertIn("v0.2.2", response.text)
 
     def test_roleplay_and_dnd_chats_use_separate_modes(self):
         roleplay = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Scene"})
