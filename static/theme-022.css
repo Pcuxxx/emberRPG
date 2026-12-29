@@ -248,3 +248,12 @@ textarea{resize:vertical}
  .toast-stack{left:10px;right:10px;bottom:max(10px,env(safe-area-inset-bottom))}.toast{min-width:0;max-width:none}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+/* Final responsive and feedback refinements. */
+@media(min-width:1121px) and (max-width:1390px) {
+  .app-shell { grid-template-columns:minmax(190px,210px) minmax(220px,245px) minmax(350px,1fr) minmax(240px,270px); }
+}
+.toast { position:relative; }
+.message:nth-child(2) { animation-delay:.025s; }
+.message:nth-child(3) { animation-delay:.05s; }
+.message:nth-child(4) { animation-delay:.075s; }
