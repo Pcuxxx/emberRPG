@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2 — Interface and startup overhaul
+
+- Reworked the desktop and mobile layout with clearer hierarchy, more readable typography and consistent SVG iconography.
+- Added restrained page, message, modal, toast and control animations with reduced-motion support.
+- Improved form focus, modal keyboard navigation, responsive navigation and message spacing.
+- Fixed the Linux launcher, which previously contained GitHub Actions YAML instead of a shell script.
+- Windows and Linux launchers now skip package installation when dependencies are already available locally.
+- Browser opening now waits for the local health endpoint instead of relying on a fixed delay.
+
 ## 0.2.1 — 2026-12-30
 
 ### Fixed
