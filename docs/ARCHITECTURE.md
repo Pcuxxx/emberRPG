@@ -11,6 +11,7 @@ FastAPI (app.py)
   └─ SQLite (database.py)
        ├─ profiles, characters, campaigns, chats
        ├─ messages, prompt blocks, lore
+       ├─ per-scene game state, stats, inventory, relationships and events
        └─ model metadata and per-scene memory
 ```
 
@@ -19,6 +20,7 @@ FastAPI (app.py)
 - `providers.py` — авторизация, модели, API payloads, streaming и usage.
 - `context_builder.py` — контекст конкретной сцены с бюджетами и безопасным разделением инструкций и данных.
 - `database.py` — SQLite-схема, миграции, стандартные промты и профили режимов.
+- `game_states`, `game_stats`, `inventory_items`, `game_relationships`, `game_events` — отдельное, привязанное к сцене состояние; данные добавляются в контекст явно и не извлекаются автоматически из текста модели.
 - `static/` — клиент без дополнительного build step.
 - `presets/prompts/` — version-controlled наборы промтов.
 

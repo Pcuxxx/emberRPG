@@ -1,3 +1,18 @@
+## 0.5.0 — 2026-12-30
+
+### Added
+- Per-scene game state with location, in-world time and GM notes.
+- Editable custom stats, item inventory with quantity/equipped status, NPC relationships and event journal.
+- Recorded state is added to the model context as canonical scene facts and included in Markdown exports.
+- Scene-local state tables, indexes and cascading cleanup when a scene is deleted.
+
+### Changed
+- Add a dedicated Game State workspace page with focused editors for each record type.
+- Update the roadmap and documentation to distinguish scene state from a full D&D character sheet or VTT.
+
+### Validation
+- Add API tests for per-scene isolation, all state record types, scoped updates, export and model-context injection.
+
 ## 0.4.3 — 2026-12-30
 
 ### Added

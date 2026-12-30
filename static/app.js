@@ -11,6 +11,8 @@
     modeSwitchRequest: 0,
     memory: null,
     chatUsage: null,
+    gameState: null,
+    gameStateLoadRequest: 0,
     chatId: null,
     chat: null,
     messages: [],
@@ -173,7 +175,7 @@
   function renderTopbar() {
     const titles = {
       chat: state.currentMode === 'dnd' ? 'D&D · Сессии' : 'Roleplay · Сцены', characters: 'Персонажи', campaigns: 'Кампании', lore: 'База знаний',
-      prompts: 'Промты', api: 'Подключения API', settings: 'Настройки',
+      state: 'Игровое состояние', prompts: 'Промты', api: 'Подключения API', settings: 'Настройки',
     };
     $('#topbar-title').textContent = titles[state.page] || 'Рабочее пространство';
     const modeLabel = $('#active-mode-label');
@@ -217,6 +219,7 @@
     renderSidebar();
     const pages = {
       chat: renderChatPage,
+      state: renderStatePage,
       characters: renderCharactersPage,
       campaigns: renderCampaignsPage,
       lore: renderLorePage,
@@ -554,6 +557,7 @@
     state.chatId = chatId;
     state.chat = result.chat;
     state.messages = result.messages;
+    state.gameState = null;
     state.memory = result.memory || null;
     state.chatUsage = result.usage_totals || null;
     state.currentMode = result.chat.mode || 'roleplay';
@@ -740,6 +744,213 @@
           const chat = await api('/api/chats', { method: 'POST', body: JSON.stringify(Object.fromEntries(form.entries())) });
           closeModal(); await loadBootstrap(false); await loadChat(chat.id); toast('Сцена создана.');
         } catch (error) { toast(error.message, 'error'); }
+      });
+    });
+  }
+
+
+  async function renderStatePage() {
+    $('#inspector').style.display = 'none';
+    const chatId = state.chatId;
+    if (!chatId) {
+      $('#page-content').innerHTML = `<div class="page-wrap"><div class="empty-library"><strong>Сначала открой сцену</strong><p>Игровое состояние хранится отдельно для каждой сцены. Создай или выбери сцену в левой панели.</p></div></div>`;
+      return;
+    }
+    const requestId = ++state.gameStateLoadRequest;
+    $('#page-content').innerHTML = `<div class="page-wrap"><div class="loading-state"><div class="loading-mark"></div><span>Загружаем состояние сцены…</span></div></div>`;
+    try {
+      const result = await api(`/api/chats/${encodeURIComponent(chatId)}/state`);
+      if (requestId !== state.gameStateLoadRequest || state.chatId !== chatId || state.page !== 'state') return;
+      state.gameState = result;
+      drawGameStatePage();
+    } catch (error) {
+      if (requestId !== state.gameStateLoadRequest || state.chatId !== chatId) return;
+      $('#page-content').innerHTML = `<div class="page-wrap"><div class="empty-library"><strong>Не удалось загрузить состояние</strong><p>${esc(error.message)}</p><button class="secondary-button" id="game-state-retry">Повторить</button></div></div>`;
+      $('#game-state-retry')?.addEventListener('click', () => renderStatePage());
+    }
+  }
+
+  function drawGameStatePage() {
+    const data = state.gameState || { state: {}, stats: [], inventory: [], relationships: [], events: [] };
+    const meta = data.state || {};
+    const stats = data.stats || [];
+    const inventory = data.inventory || [];
+    const relationships = data.relationships || [];
+    const events = data.events || [];
+    const typeLabels = { event: 'Событие', quest: 'Задание', clue: 'Зацепка', decision: 'Решение', milestone: 'Веха' };
+    const inventoryLabels = { misc: 'Предмет', weapon: 'Оружие', armor: 'Броня', consumable: 'Расходник', quest: 'Квестовый предмет' };
+    $('#page-content').innerHTML = `<div class="page-wrap game-state-page">
+      <div class="page-title-row">
+        <div><div class="page-kicker">ЗАПИСИ ТЕКУЩЕЙ СЦЕНЫ</div><h1 class="page-title">Игровое состояние</h1>
+          <p class="page-description">Место, ресурсы, инвентарь, отношения и события. Записи сохраняются отдельно от переписки и передаются модели как текущие факты.</p>
+        </div>
+        <div class="game-state-scene"><span>СЦЕНА</span><strong>${esc(state.chat?.title || 'Без названия')}</strong></div>
+      </div>
+
+      <section class="settings-panel game-location-panel">
+        <div class="game-section-heading"><div><span class="game-section-kicker">СРЕДА</span><h2>Где всё происходит</h2></div></div>
+        <form id="game-state-form" class="form-grid">
+          <div class="field"><label for="game-location">Место</label><input id="game-location" name="location" maxlength="160" placeholder="Например, трактир «Сломанный ключ»" value="${esc(meta.location || '')}"></div>
+          <div class="field"><label for="game-time">Время в мире</label><input id="game-time" name="time_label" maxlength="120" placeholder="Например, 14-й день осени, поздний вечер" value="${esc(meta.time_label || '')}"></div>
+          <div class="field full"><label for="game-notes">Заметки ведущего</label><textarea id="game-notes" name="notes" maxlength="6000" placeholder="Текущая ситуация, условия, ограничения и другие важные факты…">${esc(meta.notes || '')}</textarea><span class="field-note">Эти заметки отправляются выбранной модели вместе с контекстом сцены.</span></div>
+          <div class="field full game-form-actions"><button class="primary-button" type="submit">Сохранить состояние</button><span class="field-note">Последнее изменение: ${esc(meta.updated_at || 'ещё не сохранялось')}</span></div>
+        </form>
+      </section>
+
+      <div class="game-state-grid">
+        <section class="settings-panel game-section">
+          <div class="game-section-heading"><div><span class="game-section-kicker">ПАРАМЕТРЫ</span><h2>Показатели <span class="game-count">${stats.length}</span></h2></div><button class="secondary-button" type="button" data-game-add="stat">Добавить</button></div>
+          ${stats.length ? `<div class="game-entry-list">${stats.map(item => `
+            <div class="game-entry-row">
+              <div class="game-entry-main"><strong>${esc(item.name)}</strong><small>${esc(item.category || 'Общее')}</small></div>
+              <div class="game-entry-value">${esc(item.value)}<small>${esc(item.unit || '')}</small></div>
+              <div class="game-entry-actions"><button class="icon-button" type="button" data-game-edit="stat" data-id="${esc(item.id)}" aria-label="Изменить показатель">✎</button><button class="icon-button" type="button" data-game-delete="stats" data-id="${esc(item.id)}" aria-label="Удалить показатель">×</button></div>
+            </div>`).join('')}</div>` : '<div class="game-empty">Здесь можно хранить HP, уровень, характеристики, валюту, репутацию или любые свои параметры.</div>'}
+        </section>
+
+        <section class="settings-panel game-section">
+          <div class="game-section-heading"><div><span class="game-section-kicker">СНАРЯЖЕНИЕ</span><h2>Инвентарь <span class="game-count">${inventory.length}</span></h2></div><button class="secondary-button" type="button" data-game-add="item">Добавить</button></div>
+          ${inventory.length ? `<div class="game-entry-list">${inventory.map(item => `
+            <div class="game-entry-row inventory-entry">
+              <div class="game-entry-main"><strong>${esc(item.name)}</strong><small>${esc(inventoryLabels[item.item_type] || item.item_type || 'Предмет')}${item.equipped ? ' · экипировано' : ''}</small>${item.description ? `<p>${esc(item.description)}</p>` : ''}</div>
+              <div class="game-entry-value">×${Number(item.quantity || 0)}</div>
+              <div class="game-entry-actions"><button class="icon-button" type="button" data-game-edit="item" data-id="${esc(item.id)}" aria-label="Изменить предмет">✎</button><button class="icon-button" type="button" data-game-delete="inventory" data-id="${esc(item.id)}" aria-label="Удалить предмет">×</button></div>
+            </div>`).join('')}</div>` : '<div class="game-empty">Добавляй предметы, количество, тип и описание. Отметка экипировки сохраняется отдельно.</div>'}
+        </section>
+
+        <section class="settings-panel game-section">
+          <div class="game-section-heading"><div><span class="game-section-kicker">NPC И ПЕРСОНАЖИ</span><h2>Отношения <span class="game-count">${relationships.length}</span></h2></div><button class="secondary-button" type="button" data-game-add="relationship">Добавить</button></div>
+          ${relationships.length ? `<div class="game-entry-list">${relationships.map(item => {
+            const score = Math.max(-100, Math.min(100, Number(item.score || 0)));
+            const width = Math.abs(score);
+            const sign = score > 0 ? '+' : '';
+            const tone = score > 15 ? 'positive' : score < -15 ? 'negative' : 'neutral';
+            return `
+              <div class="game-relationship-row">
+                <div class="game-entry-main"><strong>${esc(item.target_name)}</strong><small>${esc(item.relation || 'Связь не указана')}</small>${item.notes ? `<p>${esc(item.notes)}</p>` : ''}</div>
+                <div class="game-relationship-score ${tone}"><strong>${sign}${score}</strong><div class="relationship-meter"><span style="width:${width}%"></span></div></div>
+                <div class="game-entry-actions"><button class="icon-button" type="button" data-game-edit="relationship" data-id="${esc(item.id)}" aria-label="Изменить отношение">✎</button><button class="icon-button" type="button" data-game-delete="relationships" data-id="${esc(item.id)}" aria-label="Удалить отношение">×</button></div>
+              </div>`;
+          }).join('')}</div>` : '<div class="game-empty">Записывай отношение NPC к персонажу: от −100 (враждебность) до +100 (полное доверие). Ноль означает нейтральное отношение.</div>'}
+        </section>
+
+        <section class="settings-panel game-section game-events-section">
+          <div class="game-section-heading"><div><span class="game-section-kicker">ХРОНОЛОГИЯ</span><h2>Журнал событий <span class="game-count">${events.length}</span></h2></div><button class="secondary-button" type="button" data-game-add="event">Записать</button></div>
+          ${events.length ? `<div class="game-event-list">${events.map(item => `
+            <article class="game-event-row">
+              <div class="game-event-marker"></div><div class="game-event-content"><div class="game-event-meta"><span>${esc(typeLabels[item.event_type] || 'Событие')}</span><time>${esc(item.occurred_at || '')}</time></div><strong>${esc(item.title)}</strong>${item.details ? `<p>${esc(item.details)}</p>` : ''}</div>
+              <div class="game-entry-actions"><button class="icon-button" type="button" data-game-edit="event" data-id="${esc(item.id)}" aria-label="Изменить событие">✎</button><button class="icon-button" type="button" data-game-delete="events" data-id="${esc(item.id)}" aria-label="Удалить событие">×</button></div>
+            </article>`).join('')}</div><div class="field-note game-event-note">Показаны последние 100 записей. Полный журнал входит в экспорт сцены.</div>` : '<div class="game-empty">Фиксируй важные события, решения, найденные зацепки и изменения заданий. Это помогает сохранить хронологию между длинными сессиями.</div>'}
+        </section>
+      </div>
+    </div>`;
+
+    $('#game-state-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const values = Object.fromEntries(new FormData(form).entries());
+      const button = $('button[type="submit"]', form);
+      button.disabled = true;
+      try {
+        state.gameState = await api(`/api/chats/${encodeURIComponent(state.chatId)}/state`, { method: 'PUT', body: JSON.stringify(values) });
+        toast('Состояние сцены сохранено.');
+        drawGameStatePage();
+      } catch (error) { toast(error.message, 'error'); button.disabled = false; }
+    });
+
+    $$('[data-game-add]').forEach(button => button.addEventListener('click', () => openGameEntryModal(button.dataset.gameAdd)));
+    $$('[data-game-edit]').forEach(button => button.addEventListener('click', () => {
+      const type = button.dataset.gameEdit;
+      const collections = { stat: 'stats', item: 'inventory', relationship: 'relationships', event: 'events' };
+      const entry = state.gameState?.[collections[type]]?.find(value => value.id === button.dataset.id);
+      if (entry) openGameEntryModal(type, entry);
+    }));
+    $$('[data-game-delete]').forEach(button => button.addEventListener('click', async () => {
+      const collection = button.dataset.gameDelete;
+      const id = button.dataset.id;
+      const labels = { stats: 'показатель', inventory: 'предмет', relationships: 'отношение', events: 'запись журнала' };
+      if (!await confirmInApp('Удалить запись', `Удалить эту запись (${labels[collection] || 'элемент'})? Это действие нельзя отменить.`, { confirmLabel: 'Удалить' })) return;
+      try {
+        await api(`/api/chats/${encodeURIComponent(state.chatId)}/state/${collection}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        await refreshGameState();
+        toast('Запись удалена.');
+      } catch (error) { toast(error.message, 'error'); }
+    }));
+  }
+
+  async function refreshGameState() {
+    const chatId = state.chatId;
+    if (!chatId) return;
+    state.gameState = await api(`/api/chats/${encodeURIComponent(chatId)}/state`);
+    if (state.page === 'state' && state.chatId === chatId) drawGameStatePage();
+  }
+
+  function openGameEntryModal(type, item = null) {
+    if (!state.chatId) return;
+    const editing = !!item;
+    const definitions = {
+      stat: { title: editing ? 'Изменить показатель' : 'Новый показатель', collection: 'stats' },
+      item: { title: editing ? 'Изменить предмет' : 'Новый предмет', collection: 'inventory' },
+      relationship: { title: editing ? 'Изменить отношение' : 'Новое отношение', collection: 'relationships' },
+      event: { title: editing ? 'Изменить событие' : 'Новое событие', collection: 'events' },
+    };
+    const definition = definitions[type];
+    if (!definition) return;
+    let fields = '';
+    if (type === 'stat') {
+      fields = `
+        <div class="field"><label>Название</label><input name="name" maxlength="80" required value="${esc(item?.name || '')}" placeholder="Например, HP"></div>
+        <div class="field"><label>Значение</label><input name="value" maxlength="120" required value="${esc(item?.value || '')}" placeholder="Например, 24 / 30"></div>
+        <div class="field"><label>Категория</label><input name="category" maxlength="50" value="${esc(item?.category || 'Общее')}" placeholder="Основные характеристики"></div>
+        <div class="field"><label>Единица измерения</label><input name="unit" maxlength="24" value="${esc(item?.unit || '')}" placeholder="очков, золота…"></div>
+        <div class="field"><label>Порядок</label><input name="sort_order" type="number" min="-1000" max="1000" value="${Number(item?.sort_order || 0)}"></div>`;
+    } else if (type === 'item') {
+      fields = `
+        <div class="field full"><label>Название предмета</label><input name="name" maxlength="100" required value="${esc(item?.name || '')}" placeholder="Зелье лечения"></div>
+        <div class="field"><label>Количество</label><input name="quantity" type="number" min="1" max="999999" required value="${Number(item?.quantity || 1)}"></div>
+        <div class="field"><label>Тип</label><select name="item_type">
+          ${[['misc','Обычный предмет'],['weapon','Оружие'],['armor','Броня'],['consumable','Расходник'],['quest','Квестовый предмет']].map(([value,label]) => `<option value="${value}" ${(item?.item_type || 'misc') === value ? 'selected' : ''}>${label}</option>`).join('')}
+        </select></div>
+        <div class="field full"><label>Описание</label><textarea name="description" maxlength="1200" placeholder="Свойства, вес, происхождение…">${esc(item?.description || '')}</textarea></div>
+        <div class="field full check-row"><label><input type="checkbox" name="equipped" ${item?.equipped ? 'checked' : ''}> Предмет экипирован</label></div>
+        <div class="field"><label>Порядок</label><input name="sort_order" type="number" min="-1000" max="1000" value="${Number(item?.sort_order || 0)}"></div>`;
+    } else if (type === 'relationship') {
+      fields = `
+        <div class="field"><label>Персонаж / NPC</label><input name="target_name" maxlength="100" required value="${esc(item?.target_name || '')}" placeholder="Имя"></div>
+        <div class="field"><label>Тип связи</label><input name="relation" maxlength="80" value="${esc(item?.relation || '')}" placeholder="Союзник, соперник…"></div>
+        <div class="field full"><label>Отношение · от −100 до +100</label><input name="score" type="number" min="-100" max="100" required value="${Number(item?.score || 0)}"><span class="field-note">−100 — враждебность, 0 — нейтрально, +100 — полное доверие.</span></div>
+        <div class="field full"><label>Заметки</label><textarea name="notes" maxlength="1200" placeholder="Причины отношения, обещания, конфликты…">${esc(item?.notes || '')}</textarea></div>`;
+    } else {
+      fields = `
+        <div class="field full"><label>Название события</label><input name="title" maxlength="140" required value="${esc(item?.title || '')}" placeholder="Нашли тайный проход"></div>
+        <div class="field"><label>Тип записи</label><select name="event_type">
+          ${[['event','Событие'],['quest','Задание'],['clue','Зацепка'],['decision','Решение'],['milestone','Веха']].map(([value,label]) => `<option value="${value}" ${(item?.event_type || 'event') === value ? 'selected' : ''}>${label}</option>`).join('')}
+        </select></div>
+        <div class="field"><label>Когда произошло</label><input name="occurred_at" maxlength="80" value="${esc(item?.occurred_at || '')}" placeholder="Дата или игровое время"></div>
+        <div class="field full"><label>Подробности</label><textarea name="details" maxlength="4000" placeholder="Что произошло и почему это важно…">${esc(item?.details || '')}</textarea></div>`;
+    }
+    openModal(definition.title, `
+      <form id="game-entry-form" class="form-grid game-entry-form">
+        ${fields}
+        <div class="field full"><div class="modal-footer"><button type="button" class="secondary-button" id="game-entry-cancel">Отмена</button><button type="submit" class="primary-button">Сохранить</button></div></div>
+      </form>`, () => {
+      $('#game-entry-cancel').addEventListener('click', closeModal);
+      $('#game-entry-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const values = Object.fromEntries(new FormData(form).entries());
+        if (type === 'item') { values.quantity = Number(values.quantity); values.sort_order = Number(values.sort_order || 0); values.equipped = form.elements.equipped.checked; }
+        if (type === 'stat') values.sort_order = Number(values.sort_order || 0);
+        if (type === 'relationship') values.score = Number(values.score || 0);
+        const url = `/api/chats/${encodeURIComponent(state.chatId)}/state/${definition.collection}${editing ? `/${encodeURIComponent(item.id)}` : ''}`;
+        const submit = $('button[type="submit"]', form);
+        submit.disabled = true;
+        try {
+          await api(url, { method: editing ? 'PUT' : 'POST', body: JSON.stringify(values) });
+          closeModal();
+          await refreshGameState();
+          toast(editing ? 'Запись обновлена.' : 'Запись добавлена.');
+        } catch (error) { toast(error.message, 'error'); submit.disabled = false; }
       });
     });
   }
