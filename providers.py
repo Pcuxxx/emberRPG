@@ -79,7 +79,7 @@ def build_openai_payload(provider: dict[str, Any], messages: list[dict[str, str]
     payload.update(_provider_params(provider))
     payload.update(overrides)
     payload["model"] = provider.get("model", "")
-    payload["messages"] = messages
+    payload["messages"] = [{key: value for key, value in message.items() if not key.startswith("_")} for message in messages]
     payload["stream"] = stream
     if stream and provider.get("stream_usage", True) and "openrouter.ai" not in str(provider.get("base_url", "")).casefold():
         stream_options = payload.get("stream_options", {})
@@ -119,7 +119,20 @@ def build_anthropic_payload(
     if stream:
         payload["stream"] = True
     if system:
-        payload["system"] = system
+        system_messages = [message for message in messages if message.get("role") == "system" and message.get("content")]
+        try:
+            cacheable_count = max(0, int(provider.get("cacheable_system_blocks", 0)))
+        except (TypeError, ValueError):
+            cacheable_count = 0
+        cacheable_count = min(cacheable_count, len(system_messages))
+        if provider.get("prompt_cache", False) and cacheable_count:
+            # Break the cache after the stable prompt stack. Memory, lore, retrieved
+            # excerpts and current scene state are appended later and remain dynamic.
+            blocks = [{"type": "text", "text": str(message["content"])} for message in system_messages]
+            blocks[cacheable_count - 1]["cache_control"] = {"type": "ephemeral"}
+            payload["system"] = blocks
+        else:
+            payload["system"] = system
     # Anthropic advises choosing temperature or top_p, not both. Temperature is
     # the primary control exposed by Ember RPG for this protocol.
     if "temperature" in generation:

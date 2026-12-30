@@ -207,12 +207,13 @@ def build_context(
         "character_context": character_context,
         "campaign_context": campaign_context,
     }
-    messages: list[dict[str, str]] = []
+    messages: list[dict[str, Any]] = []
     for row in prompt_rows:
         content = _render(str(row["content"]), values)
         if content:
             messages.append({"role": row["role"], "content": content})
 
+    cacheable_system_blocks = sum(1 for item in messages if item.get("role") == "system")
     memory = _get_memory(chat_id)
     summary = str(memory.get("summary") or "").strip()
     pinned = [str(x).strip() for x in memory.get("pinned_facts", []) if str(x).strip()]
@@ -322,6 +323,9 @@ def build_context(
             "over_budget": True,
             "recent_messages": len(recent),
             "retrieved_messages": len(recalled),
+            "retrieved_tokens": estimate_tokens(recall_text) if recall_text else 0,
+            "memory_tokens": estimate_tokens(memory_text) if memory_text else 0,
+            "cacheable_system_blocks": cacheable_system_blocks,
             "summary_present": bool(summary),
         }
         return messages, metrics
@@ -332,6 +336,9 @@ def build_context(
         "over_budget": False,
         "recent_messages": len(recent),
         "retrieved_messages": len(recalled),
+        "retrieved_tokens": estimate_tokens(recall_text) if recall_text else 0,
+        "memory_tokens": estimate_tokens(memory_text) if memory_text else 0,
+        "cacheable_system_blocks": cacheable_system_blocks,
         "summary_present": bool(summary),
     }
     return messages, metrics
