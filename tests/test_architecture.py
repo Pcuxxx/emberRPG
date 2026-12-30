@@ -61,6 +61,9 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
         self.assertEqual(app_settings["ui_density"], "comfortable")
         self.assertEqual(app_settings["context_panel_default"], "true")
         self.assertEqual(app_settings["confirm_before_delete"], "true")
+        self.assertEqual(app_settings["show_message_timestamps"], "false")
+        self.assertEqual(app_settings["send_on_enter"], "true")
+        self.assertEqual(app_settings["chat_text_size"], "normal")
 
     def test_prompt_v3_refresh_updates_stock_dnd_prompts_but_preserves_user_edits(self):
         with database.db() as conn:
@@ -85,7 +88,61 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
         self.assertEqual(prompts["D&D · Броски и честность"], defaults["D&D · Броски и честность"])
         self.assertEqual(prompts["D&D · Соглашение о правилах"], "My custom DM rules must survive.")
         self.assertIn("D&D · Автоматические проверки · Протокол движка", prompts)
-        self.assertEqual(version, "4")
+        self.assertIn("D&D · Независимый арбитраж", prompts)
+        self.assertEqual(version, "5")
+
+    def test_prompt_v4_refresh_updates_only_untouched_dm_blocks(self):
+        old_role = (
+            "Ты — независимый ведущий и арбитр настольной фэнтезийной кампании. Мир, NPC, противники, законы сеттинга и последствия существуют независимо от желаний игрока. "
+            "Ты не обязан соглашаться с утверждениями игрока о том, что его действие удалось: воспринимай их как намерение, а исход определяй по правилам, возможностям персонажа, обстоятельствам и случайности. "
+            "Не подгоняй исход под просьбу игрока, не дари автоматический успех и не наказывай произвольно. Отвечай на языке игрока, веди мир и NPC, сохраняй непрерывность сцены. "
+            "Не управляй решениями, мыслями и добровольными действиями персонажа игрока."
+        )
+        old_protocol = (
+            "ПРОТОКОЛ АВТОПРОВЕРКИ: Когда проверка действительно необходима, верни только один служебный блок без обычного текста и без Markdown: "
+            "[[EMBER_DND_CHECK]] затем JSON-объект, затем [[/EMBER_DND_CHECK]]. Поля JSON: ability (strength, dexterity, constitution, intelligence, wisdom или charisma), "
+            "skill (строка или пустая строка), dc (целое число 2–40), modifier (целое число от −20 до +20), advantage (normal, advantage или disadvantage), reason и stakes. "
+            "Пример: [[EMBER_DND_CHECK]] {\"ability\":\"dexterity\",\"skill\":\"Stealth\",\"dc\":14,\"modifier\":2,\"advantage\":\"normal\",\"reason\":\"Патруль близко\",\"stakes\":\"Шум поднимет тревогу\"} [[/EMBER_DND_CHECK]]. "
+            "Это внутренний протокол, не показывай маркеры игроку. Не выдумывай результат d20: сервер бросит его сам. После следующего сообщения с итогом продолжи сцену, признав уже полученный результат. "
+            "Если проверка не нужна, отвечай обычным повествованием и никогда не выводи маркер. Если настройка автопроверок отключена, не используй этот протокол и попроси игрока бросить кубик вручную."
+        )
+        self.assertEqual(database._prompt_fingerprint(old_role), database.PROMPT_V4_DND_REFRESHES["D&D · Роль ведущего"])
+        self.assertEqual(
+            database._prompt_fingerprint(old_protocol),
+            database.PROMPT_V4_DND_REFRESHES["D&D · Автоматические проверки · Протокол движка"],
+        )
+        with database.db() as conn:
+            conn.execute("UPDATE settings SET value='4' WHERE key='prompt_seed_version'")
+            conn.execute(
+                "UPDATE prompt_blocks SET content=? WHERE mode='dnd' AND name=?",
+                (old_role, "D&D · Роль ведущего"),
+            )
+            conn.execute(
+                "UPDATE prompt_blocks SET content=? WHERE mode='dnd' AND name=?",
+                (old_protocol, "D&D · Автоматические проверки · Протокол движка"),
+            )
+            conn.execute(
+                "UPDATE prompt_blocks SET content=? WHERE mode='dnd' AND name=?",
+                ("My own dice rules.", "D&D · Броски и честность"),
+            )
+        database.init_db()
+        with database.db() as conn:
+            prompts = {
+                row["name"]: row["content"]
+                for row in conn.execute("SELECT name,content FROM prompt_blocks WHERE mode='dnd'")
+            }
+            version = conn.execute(
+                "SELECT value FROM settings WHERE key='prompt_seed_version'"
+            ).fetchone()["value"]
+        defaults = {block["name"]: block["content"] for block in database.DND_PROMPTS}
+        self.assertEqual(prompts["D&D · Роль ведущего"], defaults["D&D · Роль ведущего"])
+        self.assertEqual(
+            prompts["D&D · Автоматические проверки · Протокол движка"],
+            defaults["D&D · Автоматические проверки · Протокол движка"],
+        )
+        self.assertEqual(prompts["D&D · Броски и честность"], "My own dice rules.")
+        self.assertIn("D&D · Независимый арбитраж", prompts)
+        self.assertEqual(version, "5")
 
     def test_prompt_seed_migration_adds_missing_defaults_without_overwriting_custom_text(self):
         with database.db() as conn:
@@ -585,15 +642,29 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.9.0")
+        self.assertEqual(response.json()["version"], "0.9.1")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("RPG workspace", response.text)
-        self.assertIn("v0.9.0", response.text)
-        self.assertIn("/static/icon.svg?v=0.9.0", response.text)
-        self.assertIn("/static/styles.css?v=0.9.0", response.text)
+        self.assertIn("v0.9.1", response.text)
+        self.assertIn("/static/icon.svg?v=0.9.1", response.text)
+        self.assertIn("/static/styles.css?v=0.9.1", response.text)
+
+    def test_global_interface_settings_are_validated_and_persisted(self):
+        response = self.client.post("/api/settings", json={"values": {
+            "show_message_timestamps": True,
+            "send_on_enter": False,
+            "chat_text_size": "large",
+        }})
+        self.assertEqual(response.status_code, 200)
+        settings = response.json()
+        self.assertEqual(settings["show_message_timestamps"], "true")
+        self.assertEqual(settings["send_on_enter"], "false")
+        self.assertEqual(settings["chat_text_size"], "large")
+        invalid = self.client.post("/api/settings", json={"values": {"chat_text_size": "huge"}})
+        self.assertEqual(invalid.status_code, 400)
 
     def test_chat_transcript_is_paginated_without_losing_older_messages(self):
         chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Long transcript"}).json()
