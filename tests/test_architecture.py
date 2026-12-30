@@ -291,15 +291,15 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.7.4")
+        self.assertEqual(response.json()["version"], "0.7.5")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("RPG workspace", response.text)
-        self.assertIn("v0.7.4", response.text)
-        self.assertIn("/static/icon.svg?v=0.7.4", response.text)
-        self.assertIn("/static/styles.css?v=0.7.4", response.text)
+        self.assertIn("v0.7.5", response.text)
+        self.assertIn("/static/icon.svg?v=0.7.5", response.text)
+        self.assertIn("/static/styles.css?v=0.7.5", response.text)
 
     def test_chat_transcript_is_paginated_without_losing_older_messages(self):
         chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Long transcript"}).json()
@@ -555,7 +555,10 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         }})
         chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Empty answer"}).json()
 
+        attempts = []
+
         async def empty_stream(_provider, _messages, _generation):
+            attempts.append(len(attempts) + 1)
             if False:
                 yield {}
 
@@ -565,11 +568,58 @@ class APIIntegrationTests(TemporaryDatabaseCase):
                 json={"message": "Start the scene."},
             )
         self.assertEqual(response.status_code, 200)
+        self.assertIn("event: status", response.text)
         self.assertIn("event: error", response.text)
+        self.assertEqual(len(attempts), 2)
         saved = self.client.get(f"/api/chats/{chat['id']}").json()
         assistant = [message for message in saved["messages"] if message["role"] == "assistant"][-1]
         self.assertEqual(assistant["status"], "failed")
         self.assertIn("без текстового ответа", assistant["content"])
+
+    def test_empty_provider_stream_retries_once_and_accepts_text_from_second_attempt(self):
+        provider = self.client.post("/api/providers", json={
+            "name": "Flaky empty mock", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
+            "model": "flaky-model", "auth_mode": "none", "stream_usage": False,
+        }).json()
+        self.client.post("/api/mode-settings/roleplay", json={"values": {
+            "provider_id": provider["id"], "auto_summary": False,
+        }})
+        chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Retry empty answer"}).json()
+        attempts = []
+
+        async def flaky_stream(_provider, _messages, _generation):
+            attempts.append(len(attempts) + 1)
+            if len(attempts) == 1:
+                if False:
+                    yield {}
+                return
+            yield {"type": "delta", "text": "Элан поднимает взгляд."}
+
+        with patch("app.stream_completion_events", flaky_stream):
+            response = self.client.post(
+                f"/api/chats/{chat['id']}/send",
+                json={"message": "Продолжай сцену."},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(attempts), 2)
+        self.assertIn("event: status", response.text)
+        self.assertIn("Повторяю запрос один раз", response.text)
+        self.assertIn("Элан поднимает взгляд.", response.text)
+        self.assertNotIn("event: error", response.text)
+        saved = self.client.get(f"/api/chats/{chat['id']}").json()
+        assistant = [message for message in saved["messages"] if message["role"] == "assistant"][-1]
+        self.assertEqual(assistant["status"], "complete")
+        self.assertEqual(assistant["content"], "Элан поднимает взгляд.")
+
+    def test_http_request_log_includes_status_but_never_query_values(self):
+        with self.assertLogs("ember", level="INFO") as captured:
+            response = self.client.get("/api/health?private_query_should_not_be_logged=secret-value")
+        self.assertEqual(response.status_code, 200)
+        log_text = "\n".join(captured.output)
+        self.assertIn("HTTP GET /api/health -> 200", log_text)
+        self.assertNotIn("secret-value", log_text)
+        self.assertNotIn("private_query_should_not_be_logged", log_text)
 
     def test_streaming_send_persists_provider_usage(self):
         provider_response = self.client.post("/api/providers", json={

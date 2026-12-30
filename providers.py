@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import time
 from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit, urlunsplit
 from typing import Any, AsyncIterator
 
@@ -9,6 +11,7 @@ import httpx
 from security import decrypt_secret
 
 TIMEOUT = httpx.Timeout(connect=15.0, read=240.0, write=45.0, pool=15.0)
+logger = logging.getLogger("ember.providers")
 
 
 def parse_json(value: str | None, fallback: Any) -> Any:
@@ -256,25 +259,69 @@ async def test_provider(provider: dict[str, Any]) -> dict[str, Any]:
         url = endpoint(provider["base_url"], provider.get("request_path") or "/chat/completions")
         payload = build_openai_payload(provider, [{"role": "user", "content": "Return exactly: OK"}], False,
                                        max_tokens=12, temperature=0, top_p=1)
+    ping_started = time.perf_counter()
+    host = urlsplit(url).hostname or "unknown"
+    logger.info(
+        "PROVIDER PING START | provider=%s | protocol=%s | host=%s | model=%s",
+        str(provider.get("id") or "unknown")[:8],
+        protocol,
+        host,
+        provider["model"],
+    )
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             response = await client.post(url, headers=headers, json=payload)
+        elapsed_ms = (time.perf_counter() - ping_started) * 1000
         if response.is_success:
             body = response.json() if response.content else {}
             usage = _normalize_usage(body.get("usage", {}) if isinstance(body, dict) else {})
+            response_model = body.get("model", provider["model"]) if isinstance(body, dict) else provider["model"]
+            logger.info(
+                "PROVIDER PING OK | provider=%s | model=%s | HTTP %d | %.1f ms",
+                str(provider.get("id") or "unknown")[:8],
+                response_model,
+                response.status_code,
+                elapsed_ms,
+            )
             return {
                 "ok": True,
                 "message": "Соединение подтверждено. Тестовый запрос выполнен.",
                 "status": response.status_code,
-                "model": body.get("model", provider["model"]) if isinstance(body, dict) else provider["model"],
+                "model": response_model,
                 "usage": usage,
             }
+        logger.warning(
+            "PROVIDER PING FAILED | provider=%s | host=%s | HTTP %d | %.1f ms",
+            str(provider.get("id") or "unknown")[:8],
+            host,
+            response.status_code,
+            elapsed_ms,
+        )
         return {"ok": False, "message": f"HTTP {response.status_code}: {_extract_error(response)}", "status": response.status_code}
     except httpx.TimeoutException:
+        logger.warning(
+            "PROVIDER PING TIMEOUT | provider=%s | host=%s | %.1f ms",
+            str(provider.get("id") or "unknown")[:8],
+            host,
+            (time.perf_counter() - ping_started) * 1000,
+        )
         return {"ok": False, "message": "Превышено время ожидания. Проверь адрес и доступность сервера."}
     except httpx.RequestError as exc:
+        logger.warning(
+            "PROVIDER PING ERROR | provider=%s | host=%s | type=%s | %.1f ms",
+            str(provider.get("id") or "unknown")[:8],
+            host,
+            exc.__class__.__name__,
+            (time.perf_counter() - ping_started) * 1000,
+        )
         return {"ok": False, "message": f"Не удалось подключиться: {exc.__class__.__name__}: {exc}"}
     except ValueError:
+        logger.warning(
+            "PROVIDER PING INVALID JSON | provider=%s | host=%s | %.1f ms",
+            str(provider.get("id") or "unknown")[:8],
+            host,
+            (time.perf_counter() - ping_started) * 1000,
+        )
         return {"ok": False, "message": "Сервер ответил невалидным JSON."}
 
 

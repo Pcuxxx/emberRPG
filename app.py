@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import secrets
 import time
@@ -25,15 +26,23 @@ from google_translate import translate_with_google
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.7.4"
+VERSION = "0.7.5"
+logger = logging.getLogger("ember")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     """Initialize the local database once when the application starts."""
+    started = time.perf_counter()
     init_db()
     init_advanced_db()
+    logger.info(
+        "STARTUP ready | version=%s | database=ready | elapsed=%.1f ms",
+        VERSION,
+        (time.perf_counter() - started) * 1000,
+    )
     yield
+    logger.info("SHUTDOWN requested")
 
 
 app = FastAPI(title="Ember RPG", version=VERSION, docs_url=None, redoc_url=None, lifespan=lifespan)
@@ -42,15 +51,37 @@ app.include_router(advanced_router)
 
 @app.middleware("http")
 async def local_only(request: Request, call_next):
-    host = request.headers.get("host", "").split(":", 1)[0].strip("[]").lower()
-    if host not in {"127.0.0.1", "localhost", "::1"}:
-        return StreamingResponse(iter([b"Local access only"]), status_code=403)
-    origin = request.headers.get("origin")
-    if origin:
-        allowed = ("http://127.0.0.1:", "http://localhost:", "http://[::1]:")
-        if not origin.startswith(allowed):
-            return StreamingResponse(iter([b"Cross-origin request rejected"]), status_code=403)
-    return await call_next(request)
+    # Log route and status only. Query strings and request/response bodies may
+    # contain scene text, search terms or credentials and are intentionally omitted.
+    started = time.perf_counter()
+    status_code = 500
+    try:
+        host = request.headers.get("host", "").split(":", 1)[0].strip("[]").lower()
+        if host not in {"127.0.0.1", "localhost", "::1"}:
+            response = StreamingResponse(iter([b"Local access only"]), status_code=403)
+        else:
+            origin = request.headers.get("origin")
+            if origin:
+                allowed = ("http://127.0.0.1:", "http://localhost:", "http://[::1]:")
+                if not origin.startswith(allowed):
+                    response = StreamingResponse(iter([b"Cross-origin request rejected"]), status_code=403)
+                else:
+                    response = await call_next(request)
+            else:
+                response = await call_next(request)
+        status_code = response.status_code
+        return response
+    except Exception:
+        logger.exception("HTTP ERROR %s %s", request.method, request.url.path)
+        raise
+    finally:
+        logger.info(
+            "HTTP %s %s -> %d | %.1f ms",
+            request.method,
+            request.url.path,
+            status_code,
+            (time.perf_counter() - started) * 1000,
+        )
 
 
 class ProviderInput(BaseModel):
@@ -1556,29 +1587,86 @@ async def send_message(chat_id: str, item: SendInput):
     with db() as conn:
         conn.execute("INSERT INTO messages(id,chat_id,role,content,status,model,provider_id,created_at) VALUES(?,?,?,?,?,?,?,?)", (assistant_id, chat_id, "assistant", "", "streaming", provider["model"], provider["id"], utc_now()))
 
+    logger.info(
+        "GENERATION START | chat=%s | provider=%s | protocol=%s | model=%s | messages=%d | input≈%s tokens",
+        chat_id[:8],
+        str(provider.get("id") or "unknown")[:8],
+        provider.get("protocol", "openai"),
+        provider.get("model", "unknown"),
+        len(prompt_messages),
+        context_metrics.get("estimated_input_tokens", "?"),
+    )
+
     async def event_stream():
         chunks: list[str] = []
         usage: dict[str, Any] = {}
         actual_model = provider["model"]
+        first_text_token_ms: float | None = None
         try:
             if memory_notice:
                 yield f"event: status\ndata: {json.dumps({'message': memory_notice}, ensure_ascii=False)}\n\n"
             context_metrics["model_context_limit"] = model_context_limit
             context_metrics["model_max_output_tokens"] = (model_metadata or {}).get("max_output_tokens")
             yield f"event: context\ndata: {json.dumps(context_metrics, ensure_ascii=False)}\n\n"
-            async for event in stream_completion_events(provider, prompt_messages, generation):
-                kind = event.get("type")
-                if kind == "delta":
-                    delta = str(event.get("text", ""))
-                    if delta:
-                        chunks.append(delta)
-                        yield f"event: delta\ndata: {json.dumps({'text': delta}, ensure_ascii=False)}\n\n"
-                elif kind == "usage":
-                    usage.update(event.get("usage", {}))
-                    yield f"event: usage\ndata: {json.dumps(usage, ensure_ascii=False)}\n\n"
-                elif kind == "meta":
-                    actual_model = str(event.get("model") or actual_model)
-                    yield f"event: meta\ndata: {json.dumps({'model': actual_model}, ensure_ascii=False)}\n\n"
+            # Some compatible endpoints occasionally finish an otherwise successful
+            # stream without returning any text. Retry that specific case once.
+            # Provider errors and partial answers are never replayed automatically.
+            for attempt in range(2):
+                attempt_chunks: list[str] = []
+                chunks = attempt_chunks  # preserve partial text if this stream fails or is cancelled
+                attempt_usage: dict[str, Any] = {}
+                attempt_model = provider["model"]
+                async for event in stream_completion_events(provider, prompt_messages, generation):
+                    kind = event.get("type")
+                    if kind == "delta":
+                        delta = str(event.get("text", ""))
+                        if delta:
+                            attempt_chunks.append(delta)
+                            if first_text_token_ms is None and delta.strip():
+                                first_text_token_ms = (time.perf_counter() - started) * 1000
+                                logger.info(
+                                    "GENERATION FIRST TEXT | chat=%s | model=%s | %.1f ms",
+                                    chat_id[:8],
+                                    attempt_model,
+                                    first_text_token_ms,
+                                )
+                            yield f"event: delta\ndata: {json.dumps({'text': delta}, ensure_ascii=False)}\n\n"
+                    elif kind == "usage":
+                        attempt_usage.update(event.get("usage", {}))
+                    elif kind == "meta":
+                        attempt_model = str(event.get("model") or attempt_model)
+                        yield f"event: meta\ndata: {json.dumps({'model': attempt_model}, ensure_ascii=False)}\n\n"
+
+                attempt_text = "".join(attempt_chunks).strip()
+                if attempt_text:
+                    chunks = attempt_chunks
+                    usage = attempt_usage
+                    actual_model = attempt_model
+                    if usage:
+                        yield f"event: usage\ndata: {json.dumps(usage, ensure_ascii=False)}\n\n"
+                    break
+
+                if attempt == 0:
+                    logger.warning(
+                        "GENERATION EMPTY RESPONSE | chat=%s | model=%s | retry=1/1",
+                        chat_id[:8],
+                        attempt_model,
+                    )
+                    yield (
+                        "event: status\ndata: "
+                        + json.dumps(
+                            {"message": "Модель не прислала текст. Повторяю запрос один раз…"},
+                            ensure_ascii=False,
+                        )
+                        + "\n\n"
+                    )
+                    continue
+
+                raise RuntimeError(
+                    "Модель дважды завершила запрос без текстового ответа. "
+                    "Проверь модель, лимит генерации и совместимость API."
+                )
+
             full_text = "".join(chunks).strip()
             if not full_text:
                 raise RuntimeError("Модель завершила запрос без текстового ответа.")
@@ -1599,6 +1687,11 @@ async def send_message(chat_id: str, item: SendInput):
                         if did_translate:
                             yield f"event: translation\ndata: {json.dumps({'text': full_text, 'language': translation_language}, ensure_ascii=False)}\n\n"
                 except Exception as translation_error:
+                    logger.warning(
+                        "TRANSLATION FAILED | chat=%s | reason=%s",
+                        chat_id[:8],
+                        translation_error.__class__.__name__,
+                    )
                     yield f"event: translation_error\ndata: {json.dumps({'message': f'Не удалось перевести ответ: {str(translation_error)[:300]}'}, ensure_ascii=False)}\n\n"
             duration_ms = int((time.perf_counter() - started) * 1000)
             usage = usage or {}
@@ -1614,6 +1707,19 @@ async def send_message(chat_id: str, item: SendInput):
                     (full_text, original_text if did_translate else "", actual_model, input_tokens, output_tokens, total_tokens, usage.get("cached_tokens"), usage.get("cache_creation_input_tokens"), usage.get("reasoning_tokens"), cost_usd, duration_ms, json.dumps(usage, ensure_ascii=False), estimated_input, estimated_output, assistant_id),
                 )
                 conn.execute("UPDATE chats SET updated_at=? WHERE id=?", (utc_now(), chat_id))
+            logger.info(
+                "GENERATION COMPLETE | chat=%s | model=%s | attempts=%d | chars=%d | elapsed=%.1f ms | first-text=%.1f ms | input=%s | output=%s | cache-read=%s | cache-write=%s",
+                chat_id[:8],
+                actual_model,
+                attempt + 1,
+                len(full_text),
+                duration_ms,
+                first_text_token_ms if first_text_token_ms is not None else -1,
+                input_tokens if input_tokens is not None else "n/a",
+                output_tokens if output_tokens is not None else "n/a",
+                usage.get("cached_tokens", 0),
+                usage.get("cache_creation_input_tokens", 0),
+            )
             done = {
                 "message_id": assistant_id, "model": actual_model, "usage": usage,
                 "duration_ms": duration_ms, "context": context_metrics,
@@ -1624,6 +1730,12 @@ async def send_message(chat_id: str, item: SendInput):
             }
             yield f"event: done\ndata: {json.dumps(done, ensure_ascii=False)}\n\n"
         except asyncio.CancelledError:
+            logger.info(
+                "GENERATION CANCELLED | chat=%s | chars=%d | elapsed=%.1f ms",
+                chat_id[:8],
+                len("".join(chunks)),
+                (time.perf_counter() - started) * 1000,
+            )
             mark_interrupted_message(
                 assistant_id,
                 "".join(chunks),
@@ -1631,6 +1743,14 @@ async def send_message(chat_id: str, item: SendInput):
             )
             raise
         except Exception as exc:
+            logger.error(
+                "GENERATION FAILED | chat=%s | model=%s | error-type=%s | chars=%d | elapsed=%.1f ms",
+                chat_id[:8],
+                actual_model,
+                exc.__class__.__name__,
+                len("".join(chunks)),
+                (time.perf_counter() - started) * 1000,
+            )
             error_text = str(exc) or exc.__class__.__name__
             partial_text = "".join(chunks).strip()
             failure_text = (

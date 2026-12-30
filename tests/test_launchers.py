@@ -34,6 +34,26 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("pip install", windows)
         self.assertIn("pip install", linux)
 
+    def test_launcher_configures_console_logs_and_health_ping(self):
+        source = (ROOT / "run.py").read_text(encoding="utf-8")
+        self.assertIn("def configure_logging()", source)
+        self.assertIn("logging.INFO", source)
+        self.assertIn("PING %s/api/health -> HTTP %d", source)
+        self.assertIn('log_level="info"', source)
+        self.assertIn("log_config=None", source)
+
+    def test_chat_stream_reveals_text_and_uses_svg_message_controls(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        self.assertIn("const STREAM_REVEAL_CHARS_PER_SECOND = 58;", source)
+        self.assertIn("function createMessageRevealer(message)", source)
+        self.assertIn("revealer.append(payload.text || '')", source)
+        self.assertIn("await revealer.finish();", source)
+        self.assertIn("revealer.cancel();", source)
+        self.assertIn("function messageAvatar(message)", source)
+        self.assertIn("data-copy-id=", source)
+        self.assertIn("async function writeClipboard(text)", source)
+        self.assertNotIn("slice(0, 1).toUpperCase()", source)
+
     def test_application_collection_selectors_never_call_array_methods_on_query_selector(self):
         source = (ROOT / "static/app.js").read_text(encoding="utf-8")
         bad = re.findall(
@@ -157,14 +177,14 @@ class LauncherTests(unittest.TestCase):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
         stylesheets = [line for line in html.splitlines() if 'rel="stylesheet"' in line]
         self.assertEqual(len(stylesheets), 1)
-        self.assertIn("styles.css?v=0.7.4", stylesheets[0])
+        self.assertIn("styles.css?v=0.7.5", stylesheets[0])
         self.assertNotIn("theme-022.css", html)
         self.assertNotIn("ember-polish.css", html)
 
     def test_current_brand_asset_is_the_svg_monogram(self):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
-        self.assertIn('href="/static/icon.svg?v=0.7.4"', html)
-        self.assertIn('src="/static/icon.svg?v=0.7.4"', html)
+        self.assertIn('href="/static/icon.svg?v=0.7.5"', html)
+        self.assertIn('src="/static/icon.svg?v=0.7.5"', html)
 
 
 if __name__ == "__main__":
