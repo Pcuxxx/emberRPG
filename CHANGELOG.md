@@ -1,3 +1,20 @@
+## 0.7.0 — 2026-12-30
+
+### Memory and context
+- Replace simple lexical overlap with local BM25 retrieval using inverse document frequency, message-length normalization and a restrained recency boost.
+- Suppress near-duplicate recalled excerpts and restore selected references to chronological order.
+- Add retrieval/context metrics for memory, recalled tokens and stable cacheable system blocks.
+- Bound memory-summary batches without advancing the cursor over messages that were not sent to the summarizer. Oversized single messages retain both ends with an explicit omission marker; the complete original remains stored.
+
+### Provider caching and usage
+- Preserve a stable system-prompt prefix before dynamic memory, lore and scene state.
+- Add an explicit Anthropic prompt-cache breakpoint after the stable system prompt stack, controlled independently for Roleplay and D&D.
+- Persist and display provider-reported cache-read and cache-creation token counts.
+- Keep existing automatic cache behaviour of providers such as OpenAI and Gemini; no unsupported cache fields are injected into OpenAI-compatible requests.
+
+### Validation
+- Add tests for BM25-oriented memory retrieval, bounded summary batches, Anthropic cache breakpoints and cache usage normalization.
+
 ## 0.6.0 — 2026-12-30
 
 ### Added
