@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import logging
 import mimetypes
@@ -1073,10 +1074,15 @@ def _activate_branch(conn: sqlite3.Connection, branch: dict[str, Any]) -> None:
         raise HTTPException(400, "Снимок ветки повреждён или слишком велик.")
     # Save the currently visible transcript before replacing it; this makes activation reversible.
     current = _message_snapshot(conn, chat_id)
-    fingerprint = lambda rows: json.dumps([
-        {key: value for key, value in row.items() if key != "id"}
-        for row in rows
-    ], ensure_ascii=False, sort_keys=True)
+    def fingerprint(rows: list[dict[str, Any]]) -> str:
+        return json.dumps(
+            [
+                {key: value for key, value in row.items() if key != "id"}
+                for row in rows
+            ],
+            ensure_ascii=False,
+            sort_keys=True,
+        )
     current_fingerprint = fingerprint(current)
     existing = _one(conn, "SELECT id,snapshot_json FROM history_branches WHERE chat_id=? AND active=1 ORDER BY created_at DESC LIMIT 1", (chat_id,))
     existing_snapshot = _json(existing["snapshot_json"], []) if existing else []
