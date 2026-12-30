@@ -14,11 +14,17 @@ Thanks for considering a contribution to Ember RPG.
 ## Development checks
 
 ```bash
-python -m pip install -r requirements.txt
-python -m unittest discover -s tests -v
+python -m pip install -r requirements-dev.txt
+python -m playwright install chromium
+ruff check .
+pyright
 python -m compileall -q .
 node --check static/app.js
+node --check static/advanced.js
+python -m unittest discover -s tests -v
 ```
+
+The browser suite starts an isolated local server with a temporary data directory and checks Chromium rendering, uncaught JavaScript errors, and horizontal overflow at desktop, tablet and mobile widths.
 
 ## Pull requests
 
