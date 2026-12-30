@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import database
 import advanced_features
@@ -74,6 +74,101 @@ class AdvancedFeatureTests(unittest.TestCase):
         self.assertEqual(response.json()["sheet"]["hp"]["maximum"], 22)
         invalid = self.client.put(f"/api/advanced/characters/{character_id}/sheet", json={"sheet": {"level": 0}})
         self.assertEqual(invalid.status_code, 400)
+
+    def test_dnd_ability_point_buy_requires_exact_budget_and_six_scores(self):
+        scores = {"str": 8, "dex": 13, "con": 14, "int": 15, "wis": 12, "cha": 10}
+        validated, costs = advanced_features._validate_dnd5e_point_buy(scores)
+        self.assertEqual(validated, scores)
+        self.assertEqual(sum(costs.values()), 27)
+        with self.assertRaises(ValueError):
+            advanced_features._validate_dnd5e_point_buy({**scores, "cha": 11})
+        with self.assertRaises(ValueError):
+            advanced_features._validate_dnd5e_point_buy({**scores, "cha": True})
+        with self.assertRaises(ValueError):
+            advanced_features._validate_dnd5e_point_buy({key: 10 for key in scores})
+
+    def test_ai_ability_generation_validates_point_buy_and_persists_explanation(self):
+        character_id = self.character["id"]
+        self.client.put(
+            f"/api/advanced/characters/{character_id}/sheet",
+            json={"sheet": {"system": "D&D 5e", "class": "Wizard", "race": "Человек"}},
+        )
+        scores = {"str": 8, "dex": 13, "con": 14, "int": 15, "wis": 12, "cha": 10}
+        generated = {
+            "scores": scores,
+            "rationale": {
+                "str": "Персонаж не тренирован в силовой борьбе.",
+                "dex": "Привычка работать с фокусом требует координации.",
+                "con": "Длительная учёба и путешествия требуют выносливости.",
+                "int": "Многолетнее изучение магии делает интеллект главным талантом.",
+                "wis": "Он внимателен, но склонен доверять расчётам.",
+                "cha": "Он сдержан и редко убеждает людей речью.",
+            },
+            "summary": "Интеллект выделен как основа волшебника; Телосложение и Ловкость поддерживают выживание. Сила и Харизма слабее, общий бюджет не превышен.",
+        }
+        provider = {"id": "test-provider", "model": "test-dnd-model", "enabled": 1}
+        with patch("advanced_features.get_provider", return_value=provider), patch(
+            "advanced_features.complete_text", new_callable=AsyncMock
+        ) as complete:
+            complete.return_value = {"text": json.dumps(generated, ensure_ascii=False), "model": "test-dnd-model", "usage": {"total_tokens": 40}}
+            response = self.client.post(
+                f"/api/advanced/characters/{character_id}/generate-abilities",
+                json={"provider_id": "test-provider", "chat_id": self.chat["id"]},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        generation = response.json()["generation"]
+        self.assertEqual(generation["scores"], scores)
+        self.assertEqual(generation["points_spent"], 27)
+        self.assertEqual(sum(generation["point_costs"].values()), 27)
+        self.assertEqual(generation["model"], "test-dnd-model")
+        self.assertIn("волшебника", generation["rationale"]["int"])
+        messages = complete.await_args.args[1]
+        self.assertIn("ровно 27", messages[0]["content"])
+        self.assertIn("Интеллект", messages[0]["content"])
+        saved = self.client.put(
+            f"/api/advanced/characters/{character_id}/sheet",
+            json={"sheet": {"system": "D&D 5e", "class": "Wizard", "abilities": scores, "ability_generation": generation}},
+        )
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["sheet"]["ability_generation"]["points_spent"], 27)
+        loaded = self.client.get(f"/api/advanced/characters/{character_id}/sheet").json()
+        self.assertEqual(loaded["sheet"]["ability_generation"]["scores"], scores)
+
+    def test_ai_ability_generation_rejects_unfair_model_output_and_custom_systems(self):
+        character_id = self.character["id"]
+        self.client.put(
+            f"/api/advanced/characters/{character_id}/sheet",
+            json={"sheet": {"system": "D&D 5e", "class": "Wizard"}},
+        )
+        invalid = {
+            "scores": {"str": 10, "dex": 10, "con": 10, "int": 10, "wis": 10, "cha": 10},
+            "rationale": {key: "Причина" for key in advanced_features.DND5E_ABILITY_KEYS},
+            "summary": "Сбалансированный персонаж с равными характеристиками.",
+        }
+        with patch("advanced_features.get_provider", return_value={"model": "test", "enabled": 1}), patch(
+            "advanced_features.complete_text", new_callable=AsyncMock
+        ) as complete:
+            complete.return_value = {"text": json.dumps(invalid, ensure_ascii=False), "model": "test"}
+            rejected = self.client.post(
+                f"/api/advanced/characters/{character_id}/generate-abilities",
+                json={"provider_id": "test"},
+            )
+        self.assertEqual(rejected.status_code, 502)
+        self.assertIn("27", rejected.json()["detail"])
+
+        self.client.put(
+            f"/api/advanced/characters/{character_id}/sheet",
+            json={"sheet": {"system": "Своя система"}},
+        )
+        with patch("advanced_features.get_provider", return_value={"model": "test", "enabled": 1}), patch(
+            "advanced_features.complete_text", new_callable=AsyncMock
+        ) as complete:
+            unsupported = self.client.post(
+                f"/api/advanced/characters/{character_id}/generate-abilities",
+                json={"provider_id": "test"},
+            )
+        self.assertEqual(unsupported.status_code, 400)
+        complete.assert_not_awaited()
 
     def test_proposal_acceptance_is_manual_and_stale_change_is_committed(self):
         chat_id = self.chat["id"]

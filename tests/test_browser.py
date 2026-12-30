@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import socket
 import subprocess
@@ -372,6 +373,97 @@ class BrowserSmokeTests(unittest.TestCase):
             page.wait_for_function(
                 "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'false'"
             )
+            self.assertEqual(errors, [])
+        finally:
+            page.close()
+
+    def test_dnd_ability_generator_fills_sheet_and_manual_edits_clear_ai_provenance(self):
+        page, errors = self.new_page()
+        character_name = "Playwright Wizard"
+        scores = {"str": 8, "dex": 13, "con": 14, "int": 15, "wis": 12, "cha": 10}
+        rationale = {
+            "str": "Не тренируется с тяжёлым оружием.",
+            "dex": "Уверенно управляется с компонентами заклинаний.",
+            "con": "Привык к долгим экспедициям.",
+            "int": "Много лет изучал структуру магии.",
+            "wis": "Наблюдателен, но слишком полагается на теорию.",
+            "cha": "Сдержан и не любит публичные выступления.",
+        }
+        try:
+            page.goto(self.base_url, wait_until="domcontentloaded")
+            created = page.evaluate("""async (name) => {
+                const characterResponse = await fetch('/api/characters', {
+                    method: 'POST', headers: {'Content-Type':'application/json'},
+                    body: JSON.stringify({
+                        name, race: 'Человек', character_class: 'Wizard',
+                        description: 'Худощавый исследователь арканной магии.',
+                        personality: 'Сдержанный и любознательный.',
+                        backstory: 'Десять лет изучал магические трактаты.'
+                    })
+                });
+                if (!characterResponse.ok) throw new Error(await characterResponse.text());
+                const character = await characterResponse.json();
+                const chatResponse = await fetch('/api/chats', {
+                    method: 'POST', headers: {'Content-Type':'application/json'},
+                    body: JSON.stringify({mode:'dnd', character_id:character.id, title:'Тестовая D&D сессия'})
+                });
+                if (!chatResponse.ok) throw new Error(await chatResponse.text());
+                return {character, chat: await chatResponse.json()};
+            }""", character_name)
+            sheet = page.evaluate("""async (id) => {
+                const response = await fetch('/api/advanced/characters/' + id + '/sheet', {
+                    method: 'PUT', headers: {'Content-Type':'application/json'},
+                    body: JSON.stringify({sheet:{system:'D&D 5e', class:'Wizard', race:'Человек'}})
+                });
+                if (!response.ok) throw new Error(await response.text());
+                return response.json();
+            }""", created["character"]["id"])
+            self.assertEqual(sheet["sheet"]["system"], "D&D 5e")
+            mocked_generation = {
+                "method": "dnd5e_point_buy_27",
+                "ruleset": "D&D 5e · Point Buy",
+                "points_spent": 27,
+                "scores": scores,
+                "point_costs": {"str": 0, "dex": 5, "con": 7, "int": 9, "wis": 4, "cha": 2},
+                "rationale": rationale,
+                "summary": "Волшебник силён в Интеллекте, вынослив и ловок, но уступает в силе и харизме.",
+                "model": "browser-test-model",
+                "generated_at": "2026-12-31T12:00:00Z",
+            }
+            page.route(
+                "**/api/advanced/characters/*/generate-abilities",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({"generation": mocked_generation, "usage": {}}, ensure_ascii=False),
+                ),
+            )
+            page.goto(f"{self.base_url}/advanced", wait_until="domcontentloaded")
+            page.locator('.side-item[data-view="characters"]').click()
+            page.locator('[data-action="generate-abilities"]').wait_for()
+            page.locator('[data-action="generate-abilities"]').click()
+            for key, value in scores.items():
+                self.assertEqual(page.locator(f'[data-ability="{key}"]').input_value(), str(value))
+            page.locator("#ability-generation-result").get_by_text("27 / 27 очков").wait_for()
+            self.assertIn("Много лет изучал", page.locator("#ability-generation-result").inner_text())
+            page.locator('[data-action="save-sheet"]').click()
+            page.locator(".toast").filter(has_text="Лист персонажа сохранён.").wait_for()
+            saved = page.evaluate(
+                """async (id) => (await fetch('/api/advanced/characters/' + id + '/sheet')).json()""",
+                created["character"]["id"],
+            )
+            self.assertEqual(saved["sheet"]["ability_generation"]["points_spent"], 27)
+
+            page.locator('[data-ability="str"]').fill("9")
+            self.assertIn("изменены вручную", page.locator("#ability-generation-result").inner_text())
+            page.locator('[data-action="save-sheet"]').click()
+            page.locator(".toast").filter(has_text="Лист персонажа сохранён.").wait_for()
+            edited = page.evaluate(
+                """async (id) => (await fetch('/api/advanced/characters/' + id + '/sheet')).json()""",
+                created["character"]["id"],
+            )
+            self.assertIsNone(edited["sheet"]["ability_generation"])
+            self.assertEqual(edited["sheet"]["abilities"]["str"], 9)
             self.assertEqual(errors, [])
         finally:
             page.close()
