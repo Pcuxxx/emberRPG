@@ -60,7 +60,7 @@
       await loadOverview();
     }
     if (!state.chatId && state.view !== 'backup') {
-      root.innerHTML = `${pageHeader('Начало работы', 'Пока нет игровых сцен', 'Создай сцену в основном интерфейсе Ember. После этого здесь появятся листы, встречи, память мира и инструменты ведущего.')}${empty('Рабочее пространство пусто', 'Перейди в Ember и создай первую сцену.')}`;
+      root.innerHTML = `${pageHeader('Начало работы', 'Пока нет игровых сцен', 'Здесь собраны все инструменты игрового раздела. Большинству из них нужна хотя бы одна сцена; резервные копии доступны и без неё.')}${renderToolDirectory()}${empty('Рабочее пространство пусто', 'Перейди в Ember и создай первую сцену. После этого станут доступны листы, NPC, столкновения и остальные инструменты.')}`;
       return;
     }
     const views = { overview: renderOverview, state: renderState, characters: renderCharacters, npcs: renderNPCs, encounter: renderEncounter, proposals: renderProposals, history: renderHistory, context: renderContext, knowledge: renderKnowledge, lore: renderLore, backup: renderBackup };
@@ -92,12 +92,12 @@
         </div>
         <div class="tool-directory-grid">
           ${tools.map(tool => `
-            <button type="button" class="tool-directory-card" data-go="${tool.id}" aria-label="Открыть: ${tool.title}">
+            <button type="button" class="tool-directory-card" data-go="${tool.id}" ${!state.chatId && tool.id !== 'backup' ? 'disabled title="Сначала создай игровую сцену"' : ''} aria-label="Открыть: ${tool.title}">
               <span class="tool-directory-icon" aria-hidden="true">${tool.icon}</span>
               <span class="tool-directory-copy">
                 <small>${tool.group}</small>
                 <strong>${tool.title}</strong>
-                <span>${tool.description}</span>
+                <span>${!state.chatId && tool.id !== 'backup' ? 'Сначала создай игровую сцену, чтобы использовать этот инструмент.' : tool.description}</span>
               </span>
               <span class="tool-directory-arrow" aria-hidden="true">↗</span>
             </button>
