@@ -147,6 +147,7 @@
   }
 
   const STREAM_REVEAL_CHARS_PER_SECOND = 58;
+  const STREAM_REVEAL_FRAME_MS = 50;
 
   function createMessageRevealer(message) {
     let pending = [];
@@ -158,7 +159,7 @@
     let finishRequested = false;
     let resolveFinish = null;
 
-    const schedule = (delay = 20, resetClock = false) => {
+    const schedule = (delay = STREAM_REVEAL_FRAME_MS, resetClock = false) => {
       if (timer !== null || cancelled) return;
       timer = setTimeout(() => {
         if (resetClock) lastTick = performance.now();
@@ -189,7 +190,7 @@
           budget = 0;
           schedule(pause, true);
         } else {
-          schedule(20);
+          schedule(STREAM_REVEAL_FRAME_MS);
         }
       } else if (finishRequested) {
         message.revealedContent = message.content || message.revealedContent || '';
