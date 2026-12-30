@@ -374,7 +374,7 @@ def save_memory(chat_id: str, *, summary: str | None = None, pinned_facts: list[
     return memory_snapshot(chat_id)
 
 
-def messages_to_summarize(chat_id: str, every: int, keep_recent: int = 4) -> list[dict[str, str]]:
+def messages_to_summarize(chat_id: str, every: int, keep_recent: int = 4, *, force: bool = False) -> list[dict[str, str]]:
     memory = _get_memory(chat_id)
     with db() as conn:
         rows = conn.execute(
@@ -391,6 +391,6 @@ def messages_to_summarize(chat_id: str, every: int, keep_recent: int = 4) -> lis
     # Keep the configured tail out of the memory summary so current state remains in live context.
     cutoff = max(start, len(rows) - max(2, int(keep_recent)))
     pending = rows[start:cutoff]
-    if len(pending) < max(4, every):
+    if not force and len(pending) < max(4, every):
         return []
     return [{"id": row["id"], "role": row["role"], "content": row["content"]} for row in pending]

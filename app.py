@@ -365,22 +365,7 @@ def _bounded_summary_batch(pending: list[dict[str, str]], max_chars: int = 36000
 async def update_memory_summary(chat_id: str, mode: str, primary_provider: dict[str, Any], config: dict[str, Any], force: bool = False) -> dict[str, Any] | None:
     every = max(4, int(config.get("summary_every", 16)))
     keep_recent = max(2, int(config.get("summary_keep_recent", 4)))
-    pending = messages_to_summarize(chat_id, every, keep_recent=keep_recent)
-    if not pending and not force:
-        return None
-    if force:
-        # Force summarizes every completed message except the latest two turns.
-        pending = messages_to_summarize(chat_id, 4, keep_recent=keep_recent)
-        if not pending:
-            with db() as conn:
-                rows = conn.execute(
-                    "SELECT id,role,content FROM messages WHERE chat_id=? AND role IN ('user','assistant') AND status='complete' ORDER BY created_at ASC,rowid ASC",
-                    (chat_id,),
-                ).fetchall()
-            pending = [dict(row) for row in rows[:-keep_recent]] if len(rows) > keep_recent else []
-    if not pending:
-        return None
-    pending = _bounded_summary_batch(pending)
+    pending = messages_to_summarize(chat_id, every, keep_recent=keep_recent, force=force)
     if not pending:
         return None
 
