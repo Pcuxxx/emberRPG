@@ -42,6 +42,18 @@ class LauncherTests(unittest.TestCase):
         )
         self.assertEqual(bad, [])
 
+    def test_api_profile_save_uses_html_form_for_checkbox_and_blocks_duplicate_submit(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        handler = source.split("async function saveApiProfile(event) {", 1)[1].split(
+            "\n  async function testApiProfile", 1
+        )[0]
+        self.assertIn("const formElement = event.currentTarget;", handler)
+        self.assertIn("const formData = new FormData(formElement);", handler)
+        self.assertIn("payload.stream_usage = formElement.querySelector(", handler)
+        self.assertNotIn("form.querySelector(", handler)
+        self.assertIn("formElement.dataset.saving === 'true'", handler)
+        self.assertIn("submitButton.disabled = true;", handler)
+
     def test_new_api_draft_is_not_overwritten_by_first_saved_profile(self):
         source = (ROOT / "static/app.js").read_text(encoding="utf-8")
         self.assertIn("if (!state.apiEditId && !state.apiDraft && providers.length)", source)
@@ -111,14 +123,14 @@ class LauncherTests(unittest.TestCase):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
         stylesheets = [line for line in html.splitlines() if 'rel="stylesheet"' in line]
         self.assertEqual(len(stylesheets), 1)
-        self.assertIn("styles.css?v=0.7.1", stylesheets[0])
+        self.assertIn("styles.css?v=0.7.2", stylesheets[0])
         self.assertNotIn("theme-022.css", html)
         self.assertNotIn("ember-polish.css", html)
 
     def test_current_brand_asset_is_the_svg_monogram(self):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
-        self.assertIn('href="/static/icon.svg?v=0.7.1"', html)
-        self.assertIn('src="/static/icon.svg?v=0.7.1"', html)
+        self.assertIn('href="/static/icon.svg?v=0.7.2"', html)
+        self.assertIn('src="/static/icon.svg?v=0.7.2"', html)
 
 
 if __name__ == "__main__":

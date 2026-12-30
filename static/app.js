@@ -1366,14 +1366,22 @@
 
   async function saveApiProfile(event) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    if (formElement.dataset.saving === 'true') return;
+    formElement.dataset.saving = 'true';
+    const submitButton = formElement.querySelector('button[type="submit"]');
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.textContent = 'Сохраняю…';
+    }
+    const formData = new FormData(formElement);
     const parseObject = (value, label) => {
       try { const parsed = JSON.parse(value || '{}'); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(); return parsed; }
       catch { throw new Error(`${label}: нужен корректный JSON-объект.`); }
     };
     try {
-      const payload = Object.fromEntries(form.entries());
-      payload.stream_usage = form.querySelector('input[name="stream_usage"]').checked;
+      const payload = Object.fromEntries(formData.entries());
+      payload.stream_usage = formElement.querySelector('input[name="stream_usage"]').checked;
       payload.id = state.apiEditId || null;
       payload.headers = parseObject(payload.headers, 'Заголовки');
       payload.params = parseObject(payload.params, 'Параметры');
@@ -1381,7 +1389,15 @@
       const saved = await api('/api/providers', { method: 'POST', body: JSON.stringify(payload) });
       state.apiEditId = saved.id; state.apiDraft = null; state.providerId = saved.id;
       await loadBootstrap(false); renderTopbar(); renderSidebar(); renderPage(); toast('API-профиль сохранён.');
-    } catch (error) { toast(error.message, 'error'); }
+    } catch (error) {
+      toast(error.message, 'error');
+    } finally {
+      formElement.dataset.saving = 'false';
+      if (submitButton?.isConnected) {
+        submitButton.disabled = false;
+        submitButton.textContent = 'Сохранить профиль';
+      }
+    }
   }
 
   async function testApiProfile() {
