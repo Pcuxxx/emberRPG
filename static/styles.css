@@ -734,3 +734,19 @@ button:disabled { opacity:.5; cursor:not-allowed; }
 .stop-button[hidden],.send-button[hidden] { display:none!important; }
 .chat-heading-actions .subtle-button { white-space:nowrap; }
 .message-status { padding:6px 8px; border-left:2px solid #98614f; color:#c8a18e; background:#211f1b; line-height:1.5; }
+
+@media (max-width:560px) {
+  #chat-export-button {
+    width:30px;
+    min-width:30px;
+    padding:0;
+    overflow:hidden;
+    font-size:0;
+  }
+  #chat-export-button::before {
+    content:"↓";
+    display:inline-block;
+    font-size:15px;
+    line-height:1;
+  }
+}

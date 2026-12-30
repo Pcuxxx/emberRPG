@@ -246,7 +246,7 @@
           <div><h1>${esc(chat?.title || (state.currentMode === 'dnd' ? 'Новая D&D сессия' : 'Новая сцена'))}</h1><p>${esc([character?.subtitle || character?.name, campaign?.name].filter(Boolean).join(' · ') || (state.currentMode === 'dnd' ? 'Dungeon Master · игровая сессия' : 'Свободная ролевая сцена'))}</p></div>
           <div class="chat-heading-actions">
             <button class="subtle-button" id="chat-context-button" aria-expanded="${state.inspectorVisible}">${state.inspectorVisible ? 'Скрыть контекст' : 'Показать контекст'}</button>
-            <button class="subtle-button" id="chat-export-button" title="Скачать всю переписку в Markdown">Экспорт .md</button>
+            <button class="subtle-button" id="chat-export-button" title="Скачать всю переписку в Markdown" aria-label="Экспорт сцены в Markdown">Экспорт .md</button>
             <button class="danger-quiet-button" id="chat-delete-button" title="Удалить эту сцену" aria-label="Удалить эту сцену"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 6h11M8 6V4.5h4V6m2.5 0-.7 10H6.2L5.5 6m3 2.5v5m3-5v5"/></svg></button>
           </div>
         </div>
