@@ -1590,7 +1590,7 @@ async def send_message(chat_id: str, item: SendInput):
     logger.info(
         "GENERATION START | chat=%s | provider=%s | protocol=%s | model=%s | messages=%d | input≈%s tokens",
         chat_id[:8],
-        provider.get("name") or provider.get("id", "unknown"),
+        str(provider.get("id") or "unknown")[:8],
         provider.get("protocol", "openai"),
         provider.get("model", "unknown"),
         len(prompt_messages),
@@ -1743,10 +1743,11 @@ async def send_message(chat_id: str, item: SendInput):
             )
             raise
         except Exception as exc:
-            logger.exception(
-                "GENERATION FAILED | chat=%s | model=%s | chars=%d | elapsed=%.1f ms",
+            logger.error(
+                "GENERATION FAILED | chat=%s | model=%s | error-type=%s | chars=%d | elapsed=%.1f ms",
                 chat_id[:8],
                 actual_model,
+                exc.__class__.__name__,
                 len("".join(chunks)),
                 (time.perf_counter() - started) * 1000,
             )
