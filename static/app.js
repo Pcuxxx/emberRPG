@@ -1293,12 +1293,21 @@ $$('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', ite
     syncInspectorPanel();
     $('#page-content').innerHTML = `<div class="page-wrap">
       <div class="page-title-row"><div><div class="page-kicker">БИБЛИОТЕКА</div><h1 class="page-title">Персонажи</h1><p class="page-description">Карточки персонажей, NPC и игровые персоны. Поля карточки попадут в контекст сцены, когда персонаж будет выбран.</p></div><div style="display:flex;gap:7px;flex-wrap:wrap"><button class="secondary-button" id="import-character">Импорт JSON-карточки</button><button class="primary-button" id="new-character">+ Новый персонаж</button><input id="character-file" type="file" accept=".json,application/json" hidden></div></div>
-      ${state.data.characters.length ? `<div class="card-grid">${state.data.characters.map((c) => `<article class="entity-card" data-edit-character="${esc(c.id)}"><div class="entity-card-top"><div class="entity-monogram">${esc((c.name || 'П').slice(0,1).toUpperCase())}</div><span class="tag">${esc(c.tags?.[0] || 'Персонаж')}</span></div><h3>${esc(c.name)}</h3><div class="entity-subtitle">${esc([c.race, c.character_class].filter(Boolean).join(' · ') || c.subtitle || 'Без подзаголовка')}</div><p>${esc(c.description || c.abilities || c.personality || 'Добавь описание и характер персонажа.')}</p><div class="entity-card-foot"><span>${c.tags?.length ? c.tags.map((t) => `#${esc(t)}`).join(' ') : 'Карточка персонажа'}</span><span>Изменить ↗</span></div></article>`).join('')}</div>` : `<div class="empty-library"><strong>Пока нет персонажей</strong>Создай первого персонажа или импортируй карточку JSON.</div>`}
+      ${state.data.characters.length ? `<div class="card-grid">${state.data.characters.map((c) => `<article class="entity-card" data-edit-character="${esc(c.id)}" tabindex="0" role="button" aria-label="Открыть персонажа: ${esc(c.name)}"><div class="entity-card-top"><div class="entity-monogram">${esc((c.name || 'П').slice(0,1).toUpperCase())}</div><span class="tag">${esc(c.tags?.[0] || 'Персонаж')}</span></div><h3>${esc(c.name)}</h3><div class="entity-subtitle">${esc([c.race, c.character_class].filter(Boolean).join(' · ') || c.subtitle || 'Без подзаголовка')}</div><p>${esc(c.description || c.abilities || c.personality || 'Добавь описание и характер персонажа.')}</p><div class="entity-card-foot"><span>${c.tags?.length ? c.tags.map((t) => `#${esc(t)}`).join(' ') : 'Карточка персонажа'}</span><span>Изменить ↗</span></div></article>`).join('')}</div>` : `<div class="empty-library"><strong>Пока нет персонажей</strong>Создай первого персонажа или импортируй карточку JSON.</div>`}
     </div>`;
     $('#new-character').addEventListener('click', () => openCharacterModal());
     $('#import-character').addEventListener('click', () => $('#character-file').click());
     $('#character-file').addEventListener('change', importCharacterFile);
-    $$('[data-edit-character]').forEach((card) => card.addEventListener('click', () => openCharacterModal(state.data.characters.find((c) => c.id === card.dataset.editCharacter))));
+    $$('[data-edit-character]').forEach((card) => {
+      const openCharacter = () => openCharacterModal(state.data.characters.find((c) => c.id === card.dataset.editCharacter));
+      card.addEventListener('click', openCharacter);
+      card.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openCharacter();
+        }
+      });
+    });
   }
 
   function renderAIField(entityType, field, label, value, placeholder, options = {}) {
