@@ -442,6 +442,7 @@ class BrowserSmokeTests(unittest.TestCase):
             page.locator('.side-item[data-view="characters"]').click()
             page.locator('[data-action="generate-abilities"]').wait_for()
             page.locator('[data-action="generate-abilities"]').click()
+            page.locator(".toast").filter(has_text="Характеристики прошли проверку").wait_for()
             for key, value in scores.items():
                 self.assertEqual(page.locator(f'[data-ability="{key}"]').input_value(), str(value))
             page.locator("#ability-generation-result").get_by_text("27 / 27 очков").wait_for()

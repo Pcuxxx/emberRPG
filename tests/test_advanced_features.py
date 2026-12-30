@@ -122,7 +122,7 @@ class AdvancedFeatureTests(unittest.TestCase):
         self.assertEqual(generation["points_spent"], 27)
         self.assertEqual(sum(generation["point_costs"].values()), 27)
         self.assertEqual(generation["model"], "test-dnd-model")
-        self.assertIn("волшебника", generation["rationale"]["int"])
+        self.assertIn("главным талантом", generation["rationale"]["int"])
         messages = complete.await_args.args[1]
         self.assertIn("ровно 27", messages[0]["content"])
         self.assertIn("Интеллект", messages[0]["content"])
