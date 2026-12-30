@@ -54,6 +54,17 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("async function writeClipboard(text)", source)
         self.assertNotIn("slice(0, 1).toUpperCase()", source)
 
+    def test_finished_provider_hides_stop_button_while_text_reveal_drains(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        self.assertIn("active.providerFinished = true;", source)
+        self.assertIn("if (stopButton) stopButton.hidden = true;", source)
+        self.assertIn("await revealer.finish();", source)
+
+    def test_translation_restarts_punctuation_pause_tracking(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        self.assertIn("lastPauseAtLength = -1;", source)
+        self.assertIn("revealer.replace(generated);", source)
+
     def test_application_collection_selectors_never_call_array_methods_on_query_selector(self):
         source = (ROOT / "static/app.js").read_text(encoding="utf-8")
         bad = re.findall(
@@ -177,14 +188,14 @@ class LauncherTests(unittest.TestCase):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
         stylesheets = [line for line in html.splitlines() if 'rel="stylesheet"' in line]
         self.assertEqual(len(stylesheets), 1)
-        self.assertIn("styles.css?v=0.7.5", stylesheets[0])
+        self.assertIn("styles.css?v=0.7.6", stylesheets[0])
         self.assertNotIn("theme-022.css", html)
         self.assertNotIn("ember-polish.css", html)
 
     def test_current_brand_asset_is_the_svg_monogram(self):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
-        self.assertIn('href="/static/icon.svg?v=0.7.5"', html)
-        self.assertIn('src="/static/icon.svg?v=0.7.5"', html)
+        self.assertIn('href="/static/icon.svg?v=0.7.6"', html)
+        self.assertIn('src="/static/icon.svg?v=0.7.6"', html)
 
 
 if __name__ == "__main__":

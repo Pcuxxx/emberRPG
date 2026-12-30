@@ -1,3 +1,13 @@
+## 0.7.6 — 2026-12-30
+
+### Fixed
+- Hide the Stop button once the provider stream has finished, while the typewriter animation is still revealing already-saved text. This prevents a completed server message from appearing locally as interrupted.
+- Reset punctuation pause tracking when the visible answer is replaced by an automatic translation.
+
+### Validation
+- Add regression tests for completed-stream UI state and translation reveal reset.
+- Advance frontend cache-busting versions and application version to 0.7.6.
+
 ## 0.7.5 — 2026-12-30
 
 ### Runtime diagnostics
