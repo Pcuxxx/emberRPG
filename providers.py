@@ -181,7 +181,10 @@ def build_anthropic_payload(
         if provider.get("prompt_cache", False) and cacheable_count:
             # Break the cache after the stable prompt stack. Memory, lore, retrieved
             # excerpts and current scene state are appended later and remain dynamic.
-            blocks = [{"type": "text", "text": str(message["content"])} for message in system_messages]
+            blocks: list[dict[str, Any]] = [
+                {"type": "text", "text": str(message["content"])}
+                for message in system_messages
+            ]
             blocks[cacheable_count - 1]["cache_control"] = {"type": "ephemeral"}
             payload["system"] = blocks
         else:
@@ -381,7 +384,10 @@ def _model_entry(item: dict[str, Any]) -> dict[str, Any] | None:
         return None
     pricing = item.get("pricing") if isinstance(item.get("pricing"), dict) else {}
     architecture = item.get("architecture") if isinstance(item.get("architecture"), dict) else {}
-    top_provider = item.get("top_provider") if isinstance(item.get("top_provider"), dict) else {}
+    top_provider_value = item.get("top_provider")
+    top_provider: dict[str, Any] = (
+        top_provider_value if isinstance(top_provider_value, dict) else {}
+    )
     return {
         "id": str(model_id),
         "name": str(item.get("name") or item.get("display_name") or model_id),
