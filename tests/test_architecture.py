@@ -651,7 +651,7 @@ class ExtendedSettingsTests(TemporaryDatabaseCase):
                 "preset_id": "roleplay-adult-romance", "mode": "roleplay", "replace": True
             })
             self.assertEqual(good.status_code, 200)
-            self.assertTrue(any("Adults only" in item["name"] for item in good.json()))
+            self.assertTrue(any("Только совершеннолетние" in item["name"] for item in good.json()))
 
 
 class Ember040WorldbuilderTests(TemporaryDatabaseCase):
