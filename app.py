@@ -36,7 +36,7 @@ from generation_manager import (
     touch_generation,
 )
 from advanced_features import build_advanced_context, init_advanced_db, router as advanced_router
-from provider_routes import ProviderInput, get_model_metadata, get_provider, router as provider_router
+from provider_routes import get_model_metadata, get_provider, router as provider_router
 from google_translate import translate_with_google
 
 ROOT = Path(__file__).resolve().parent
