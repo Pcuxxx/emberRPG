@@ -639,7 +639,8 @@
             generated = assistantMessage.content;
             revealer.replace(generated);
           } else if (eventLine.includes('status')) {
-            toast(payload.message || 'Обновление памяти');
+            const statusMessage = payload.message || 'Обновление памяти';
+            toast(statusMessage, /не удалось|ошибка/i.test(statusMessage) ? 'error' : 'success');
           } else if (eventLine.includes('error')) {
             streamError = payload.message || 'Ошибка генерации';
           }
