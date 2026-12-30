@@ -384,6 +384,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 .danger-quiet-button svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
 .danger-quiet-button:hover { color:#e0a299; border-color:#80544b; background:#2a211e; }
+.history-load-wrap { display:flex; justify-content:center; padding:2px 0 16px; }
+.history-load-button {
+  min-height:30px;
+  padding:0 12px;
+  border:1px solid #354236;
+  border-radius:5px;
+  color:#b9c4b5;
+  background:#1b231c;
+  font:inherit;
+  font-size:11px;
+  cursor:pointer;
+}
+.history-load-button:hover { border-color:#65725e; color:#e4e9df; }
+.history-load-button:disabled { opacity:.55; cursor:wait; }
 .message-stream {
   display:flex;
   flex-direction:column;
