@@ -339,7 +339,7 @@
 
   function setPage(page) {
     state.page = page;
-    $('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', item.dataset.page === page));
+$$('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', item.dataset.page === page));
     renderTopbar();
     renderPage();
     syncInspectorPanel();

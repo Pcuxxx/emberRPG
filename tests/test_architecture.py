@@ -62,6 +62,31 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
         self.assertEqual(app_settings["context_panel_default"], "true")
         self.assertEqual(app_settings["confirm_before_delete"], "true")
 
+    def test_prompt_v3_refresh_updates_stock_dnd_prompts_but_preserves_user_edits(self):
+        with database.db() as conn:
+            conn.execute(
+                "UPDATE settings SET value='3' WHERE key='prompt_seed_version'"
+            )
+            conn.execute(
+                "UPDATE prompt_blocks SET content=? WHERE mode='dnd' AND name=?",
+                ("My custom DM rules must survive.", "D&D · Соглашение о правилах"),
+            )
+        database.init_db()
+        with database.db() as conn:
+            prompts = {
+                row["name"]: row["content"]
+                for row in conn.execute("SELECT name,content FROM prompt_blocks WHERE mode='dnd'")
+            }
+            version = conn.execute(
+                "SELECT value FROM settings WHERE key='prompt_seed_version'"
+            ).fetchone()["value"]
+        defaults = {block["name"]: block["content"] for block in database.DND_PROMPTS}
+        self.assertEqual(prompts["D&D · Роль ведущего"], defaults["D&D · Роль ведущего"])
+        self.assertEqual(prompts["D&D · Броски и честность"], defaults["D&D · Броски и честность"])
+        self.assertEqual(prompts["D&D · Соглашение о правилах"], "My custom DM rules must survive.")
+        self.assertIn("D&D · Автоматические проверки · Протокол движка", prompts)
+        self.assertEqual(version, "4")
+
     def test_prompt_seed_migration_adds_missing_defaults_without_overwriting_custom_text(self):
         with database.db() as conn:
             conn.execute(

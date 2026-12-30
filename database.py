@@ -88,6 +88,15 @@ PROMPT_V2_RENAMES: dict[tuple[str, str], tuple[str, str]] = {
 }
 
 
+# Exact fingerprints of untouched v0.8.3 D&D prompt defaults. During the
+# v3 -> v4 refresh, only these stock texts are replaced; user edits survive.
+PROMPT_V3_DND_REFRESHES: dict[str, str] = {
+    "D&D · Роль ведущего": "064627af727a60f0",
+    "D&D · Соглашение о правилах": "0939d26acad5540c",
+    "D&D · Броски и честность": "aefde4e898a2bd76",
+}
+
+
 ROLEPLAY_PROMPTS = [
     {
         "name": "Ролевая игра · Основной рассказчик",
@@ -635,6 +644,18 @@ def init_db() -> None:
             defaults_by_mode = {"roleplay": ROLEPLAY_PROMPTS, "dnd": DND_PROMPTS}
             migrating_v2_defaults = bool(prompt_seed_version) and str(prompt_seed_version["value"]) == "2"
             deleted_legacy_defaults: set[tuple[str, str]] = set()
+            if prompt_seed_version and str(prompt_seed_version["value"]) == "3":
+                dnd_defaults = {block["name"]: block for block in DND_PROMPTS}
+                for name, old_fingerprint in PROMPT_V3_DND_REFRESHES.items():
+                    existing = conn.execute(
+                        "SELECT id,content FROM prompt_blocks WHERE mode='dnd' AND name=?", (name,)
+                    ).fetchone()
+                    target = dnd_defaults.get(name)
+                    if existing and target and _prompt_fingerprint(existing["content"]) == old_fingerprint:
+                        conn.execute(
+                            "UPDATE prompt_blocks SET content=?,updated_at=? WHERE id=?",
+                            (target["content"], utc_now(), existing["id"]),
+                        )
             for (mode, old_name), (new_name, legacy_fingerprint) in PROMPT_V2_RENAMES.items():
                 previous = conn.execute(
                     "SELECT id,content FROM prompt_blocks WHERE mode=? AND name=?",
