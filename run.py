@@ -62,7 +62,6 @@ if __name__ == "__main__":
         reload=False,
         access_log=False,
         log_level="info",
-        access_log=False,
         log_config=None,
         server_header=False,
     )
