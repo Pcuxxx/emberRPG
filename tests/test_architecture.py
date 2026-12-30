@@ -902,7 +902,7 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         self.assertEqual(restored.status_code, 200, restored.text)
         titles = [item["title"] for item in self.client.get("/api/bootstrap").json()["chats"]]
         self.assertEqual(titles, ["Backup target"])
-        self.assertIn("pre_restore", restored.json()["message"])
+        self.assertIn("pre-restore", restored.json()["message"])
         snapshots = list(database.DB_PATH.parent.glob("EmberRPG-pre-restore-*.sqlite3"))
         self.assertTrue(snapshots)
         with sqlite3.connect(snapshots[-1]) as snapshot:
