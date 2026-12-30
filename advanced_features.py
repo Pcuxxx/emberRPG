@@ -1247,6 +1247,8 @@ def _extract_document(filename: str, mime_type: str, data: bytes) -> str:
             import xml.etree.ElementTree as ET
             root = ET.fromstring(xml)
             text = "\n".join("".join(node.itertext()) for node in root.iter() if node.tag.endswith("}p"))
+        except HTTPException:
+            raise
         except Exception as exc:
             raise HTTPException(400, f"Не удалось прочитать DOCX: {str(exc)[:180]}") from exc
     elif suffix == ".pdf" or mime_type == "application/pdf":

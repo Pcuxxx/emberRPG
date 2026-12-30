@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import io
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 import database
 import advanced_features
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from app import app
 
@@ -32,6 +35,22 @@ class AdvancedFeatureTests(unittest.TestCase):
         self.advanced_db_patch.stop()
         self.db_patch.stop()
         self.temp_dir.cleanup()
+
+    def test_docx_expansion_limit_preserves_payload_too_large_status(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w"):
+            pass
+
+        oversized = zipfile.ZipInfo("word/document.xml")
+        oversized.file_size = 40 * 1024 * 1024 + 1
+        with patch("advanced_features.zipfile.ZipFile.getinfo", return_value=oversized):
+            with self.assertRaises(HTTPException) as raised:
+                advanced_features._extract_document(
+                    "oversized.docx",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    buffer.getvalue(),
+                )
+        self.assertEqual(raised.exception.status_code, 413)
 
     def test_scoped_state_isolated_and_injected_as_context(self):
         chat_id = self.chat["id"]
