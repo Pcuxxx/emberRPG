@@ -98,11 +98,7 @@ def recover_stale_generations(stale_after_seconds: float = LEASE_STALE_AFTER_SEC
         )
     """
     with db() as conn:
-        rows = conn.execute(
-            f"SELECT m.id FROM messages AS m WHERE {stale_predicate}",
-            (cutoff,),
-        ).fetchall()
-        conn.execute(
+        updated = conn.execute(
             f"""
             UPDATE messages AS m
             SET status='interrupted',
@@ -125,4 +121,4 @@ def recover_stale_generations(stale_after_seconds: float = LEASE_STALE_AFTER_SEC
             """,
             (cutoff,),
         )
-    return len(rows)
+    return max(0, updated.rowcount)

@@ -149,6 +149,10 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
                 "SELECT version FROM schema_migrations ORDER BY version"
             )]
             user_version = conn.execute("PRAGMA user_version").fetchone()[0]
+            message_indexes = {
+                row["name"] for row in conn.execute("PRAGMA index_list(messages)")
+            }
+        self.assertIn("idx_messages_streaming_recovery", message_indexes)
         self.assertEqual(versions, [1, 2, 3])
         self.assertEqual(user_version, 3)
 
@@ -285,6 +289,40 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
         self.assertEqual(message["status"], "interrupted")
         self.assertIn("остановки Ember RPG", message["content"])
         self.assertEqual(leases, 0)
+
+    def test_new_generation_reclaims_an_expired_scene_lease(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Expired lease", "roleplay", now, now),
+            )
+            conn.execute(
+                "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                ("expired-stream", chat_id, "assistant", "", "streaming", now),
+            )
+            self.assertTrue(claim_generation(
+                conn, chat_id=chat_id, generation_id="expired-generation", message_id="expired-stream"
+            ))
+            conn.execute(
+                "UPDATE generation_locks SET heartbeat_at='2000-01-01T00:00:00+00:00' "
+                "WHERE generation_id='expired-generation'"
+            )
+            self.assertTrue(claim_generation(
+                conn, chat_id=chat_id, generation_id="fresh-generation", message_id="fresh-stream"
+            ))
+        with database.db() as conn:
+            old = conn.execute(
+                "SELECT status,content FROM messages WHERE id='expired-stream'"
+            ).fetchone()
+            leases = conn.execute(
+                "SELECT generation_id FROM generation_locks WHERE chat_id=?", (chat_id,)
+            ).fetchall()
+        self.assertEqual(old["status"], "interrupted")
+        self.assertIn("срок блокировки истёк", old["content"])
+        self.assertEqual([row["generation_id"] for row in leases], ["fresh-generation"])
+        release_generation(chat_id, "fresh-generation")
 
     def test_recovery_preserves_a_fresh_generation_lease(self):
         now = database.utc_now()

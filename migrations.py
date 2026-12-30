@@ -48,6 +48,14 @@ def _add_generation_lease_heartbeat(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_generation_locks_heartbeat "
         "ON generation_locks(heartbeat_at)"
     )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_generation_locks_message "
+        "ON generation_locks(message_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_messages_streaming_recovery "
+        "ON messages(id) WHERE status='streaming'"
+    )
 
 
 MIGRATIONS = (
