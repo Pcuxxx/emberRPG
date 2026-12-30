@@ -265,6 +265,108 @@ class BrowserSmokeTests(unittest.TestCase):
             finally:
                 page.close()
 
+    def test_context_panel_uses_full_width_and_has_reliable_reopen_controls(self):
+        page, errors = self.new_page(width=1440, height=900)
+        try:
+            page.emulate_media(reduced_motion="no")
+            page.goto(self.base_url, wait_until="domcontentloaded")
+            page.locator(".chat-page").wait_for()
+            page.wait_for_function("() => document.documentElement.dataset.animations === 'on'")
+
+            before = page.evaluate("""() => {
+                const shell = document.querySelector("#app-shell");
+                const main = document.querySelector(".main-area");
+                const panel = document.querySelector("#inspector");
+                const shellStyle = getComputedStyle(shell);
+                const panelStyle = getComputedStyle(panel);
+                return {
+                    viewport: document.documentElement.clientWidth,
+                    mainWidth: main.getBoundingClientRect().width,
+                    mainRight: main.getBoundingClientRect().right,
+                    panelWidth: panel.getBoundingClientRect().width,
+                    gridDuration: parseFloat(shellStyle.transitionDuration) || 0,
+                    panelDuration: Math.max(...panelStyle.transitionDuration.split(",").map(value => parseFloat(value) || 0))
+                };
+            }""")
+            self.assertGreater(before["panelWidth"], 180, f"Context panel should be visible before closing: {before}")
+            self.assertGreaterEqual(before["gridDuration"], 0.3, f"Workspace grid must animate when UI motion is enabled: {before}")
+            self.assertGreaterEqual(before["panelDuration"], 0.3, f"Context panel must animate when UI motion is enabled: {before}")
+
+            page.locator("#toggle-inspector").click()
+            page.wait_for_function(
+                "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'true'"
+            )
+            page.wait_for_timeout(400)
+            after = page.evaluate("""() => {
+                const main = document.querySelector(".main-area");
+                const panel = document.querySelector("#inspector");
+                const reopen = document.querySelector("#inspector-reopen").getBoundingClientRect();
+                const mainRect = main.getBoundingClientRect();
+                return {
+                    viewport: document.documentElement.clientWidth,
+                    mainWidth: mainRect.width,
+                    mainRight: mainRect.right,
+                    panelWidth: panel.getBoundingClientRect().width,
+                    reopenRight: reopen.right,
+                    reopenWidth: reopen.width
+                };
+            }""")
+            self.assertGreater(
+                after["mainWidth"], before["mainWidth"] + 180,
+                f"Closing context should give the inspector's width back to the chat: before={before}, after={after}",
+            )
+            self.assertLessEqual(
+                abs(after["mainRight"] - after["viewport"]), 1,
+                f"Collapsed chat should reach the viewport edge with no unused column: {after}",
+            )
+            self.assertLessEqual(
+                abs(after["reopenRight"] - (after["mainRight"] - 8)), 2,
+                f"Reopen tab must be anchored to the main chat column: {after}",
+            )
+            self.assertTrue(page.locator("#inspector-reopen").is_visible())
+            self.assertTrue(page.locator(".context-toggle-label").is_visible())
+            self.assertEqual(page.locator("#chat-context-button").inner_text(), "Показать контекст")
+            self.assertEqual(page.locator("#toggle-inspector").get_attribute("aria-label"), "Показать контекст сцены")
+
+            page.locator("#inspector-reopen").click()
+            page.wait_for_function(
+                "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'false'"
+            )
+            page.wait_for_timeout(400)
+            restored = page.locator(".main-area").bounding_box()
+            self.assertIsNotNone(restored)
+            self.assertLess(restored["width"], after["mainWidth"] - 180)
+            self.assertEqual(errors, [])
+        finally:
+            page.close()
+
+        # The compact layout must keep both recovery controls inside the viewport.
+        page, errors = self.new_page(width=390, height=844)
+        try:
+            page.emulate_media(reduced_motion="no")
+            page.goto(self.base_url, wait_until="domcontentloaded")
+            page.locator(".chat-page").wait_for()
+            toggle = page.locator("#toggle-inspector")
+            self.assertTrue(toggle.is_visible())
+            toggle.click()
+            page.wait_for_function(
+                "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'true'"
+            )
+            reopen = page.locator("#inspector-reopen")
+            reopen.wait_for(state="visible")
+            bounds = reopen.bounding_box()
+            self.assertIsNotNone(bounds)
+            self.assertGreaterEqual(bounds["x"], 0)
+            self.assertLessEqual(bounds["x"] + bounds["width"], 390)
+            self.assertTrue(page.locator(".context-toggle-label").is_visible())
+            toggle.click()
+            page.wait_for_function(
+                "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'false'"
+            )
+            self.assertEqual(errors, [])
+        finally:
+            page.close()
+
     def test_context_sidebar_toggle_persists_and_global_preferences_apply(self):
         page, errors = self.new_page(width=768, height=850)
         try:
