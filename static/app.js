@@ -212,6 +212,7 @@
         message.revealedContent = '';
         budget = 0;
         lastTick = 0;
+        lastPauseAtLength = -1;
         updateLastAssistant(message);
         schedule(16);
       },
@@ -647,6 +648,11 @@
         }
       }
       if (streamError) throw new Error(streamError);
+      // The provider stream is complete. Keep the paced reveal, but no longer
+      // offer a stop action that would only interrupt already-saved output.
+      active.providerFinished = true;
+      const stopButton = $('#stop-generation');
+      if (stopButton) stopButton.hidden = true;
       await revealer.finish();
       if (state.activeSend === active) {
         state.activeSend = null;
