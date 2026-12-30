@@ -517,7 +517,7 @@
     });
     $('#empty-api')?.addEventListener('click', () => setPage('api'));
     $('#empty-character')?.addEventListener('click', () => { setPage('characters'); openCharacterModal(); });
-    $('[data-copy-id]').forEach((button) => button.addEventListener('click', async () => {
+    document.querySelectorAll('[data-copy-id]').forEach((button) => button.addEventListener('click', async () => {
       const message = state.messages.find((item) => item.id === button.dataset.copyId);
       if (!message?.content) return;
       const originalMarkup = button.innerHTML;
