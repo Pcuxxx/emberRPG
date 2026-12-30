@@ -12,9 +12,9 @@ import urllib.request
 from pathlib import Path
 
 try:
-    from playwright.sync_api import Browser, Page, sync_playwright
+    from playwright.sync_api import Browser, sync_playwright
 except ImportError:  # requirements-dev.txt installs Playwright for CI and local browser testing
-    Browser = Page = None
+    Browser = None
     sync_playwright = None
 
 
