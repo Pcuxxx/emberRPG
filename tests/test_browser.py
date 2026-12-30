@@ -295,7 +295,10 @@ class BrowserSmokeTests(unittest.TestCase):
                 page.locator("#toggle-inspector").click()
             page.locator("#active-mode-trigger").click()
             page.locator('[data-mode-option="dnd"]').click()
-            page.locator("#message-input").wait_for()
+            page.wait_for_function(
+                "() => document.getElementById('active-mode-label')?.textContent.includes('D&D')"
+            )
+            page.locator("#roll-button").wait_for(state="hidden")
             self.assertFalse(
                 page.locator("#roll-button").is_visible(),
                 "The manual dice button should be hidden while D&D automatic checks are enabled.",
