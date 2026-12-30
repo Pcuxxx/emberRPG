@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141815">
+  <meta name="color-scheme" content="dark">
+  <title>Ember — инструменты кампании</title>
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=0.6.0">
+  <link rel="stylesheet" href="/static/advanced.css?v=0.6.0">
+</head>
+<body>
+  <div class="workspace">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Вернуться в Ember">
+        <img src="/static/icon.svg?v=0.6.0" alt="" width="34" height="34">
+        <span><b>Ember</b><small>CAMPAIGN WORKSPACE</small></span>
+      </a>
+      <div class="topbar-center">
+        <label for="scene-select">Текущая сцена</label>
+        <select id="scene-select"><option value="">Загружаем сцены…</option></select>
+      </div>
+      <div class="top-actions">
+        <span class="local-label"><i></i> Локальные данные</span>
+        <a class="return-link" href="/">Вернуться к сценам <span>↗</span></a>
+      </div>
+    </header>
+
+    <div class="body-grid">
+      <aside class="side-nav">
+        <div class="side-caption">ИГРОВЫЕ СИСТЕМЫ</div>
+        <button class="side-item active" data-view="overview"><span class="side-symbol">⌂</span><span>Обзор</span></button>
+        <button class="side-item" data-view="state"><span class="side-symbol">◈</span><span>Состояние мира</span></button>
+        <button class="side-item" data-view="characters"><span class="side-symbol">♙</span><span>Персонажи и группа</span></button>
+        <button class="side-item" data-view="npcs"><span class="side-symbol">♟</span><span>NPC и отношения</span></button>
+        <button class="side-item" data-view="encounter"><span class="side-symbol">⚔</span><span>Столкновения</span></button>
+        <div class="side-caption side-caption-spaced">ИНСТРУМЕНТЫ ВЕДУЩЕГО</div>
+        <button class="side-item" data-view="proposals"><span class="side-symbol">⇄</span><span>Изменения от ИИ</span><span class="side-badge" id="pending-count">0</span></button>
+        <button class="side-item" data-view="history"><span class="side-symbol">⌁</span><span>Ветки истории</span></button>
+        <button class="side-item" data-view="context"><span class="side-symbol">⌗</span><span>Инспектор контекста</span></button>
+        <button class="side-item" data-view="knowledge"><span class="side-symbol">▤</span><span>База знаний</span></button>
+        <button class="side-item" data-view="lore"><span class="side-symbol">✳</span><span>Лорбук</span></button>
+        <div class="side-bottom">
+          <button class="side-item" data-view="backup"><span class="side-symbol">⤓</span><span>Резервные копии</span></button>
+          <div class="side-version">EMBER RPG <span>0.6.0</span></div>
+        </div>
+      </aside>
+
+      <main class="main-panel">
+        <div id="notice" class="notice" hidden></div>
+        <div id="view-root">
+          <div class="loading"><span class="spinner"></span><span>Загружаем игровые данные…</span></div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+  <script src="/static/advanced.js?v=0.6.0"></script>
+</body>
+</html>

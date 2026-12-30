@@ -1,3 +1,30 @@
+## 0.6.0 — 2026-12-30
+
+### Added
+- Added persistent campaign-, character-, NPC- and scene-scoped state, with revision tracking and additive SQLite migrations.
+- Added structured character sheets with bounded validation, derived ability modifiers and passive perception.
+- Added multi-character scene rosters, NPC dossiers and an encounter tracker for initiative, rounds, HP, AC and timed conditions.
+- Added AI state proposals with manual per-change acceptance, rejection history and stale-revision protection.
+- Added non-destructive history snapshots and branches, message editing, rollback and safe response regeneration.
+- Added campaign/character/scene-scoped lore, local document indexing and lexical retrieval for TXT, Markdown, CSV, JSON, LOG, DOCX and PDF.
+- Added a full context inspector, local character image gallery, and SQLite backup/restore.
+- Added a dedicated campaign workspace at `/advanced` and linked it from the main interface.
+
+### Changed
+- Include accepted campaign, character, NPC, scene, lore and retrieved document context in generation requests.
+- Bump the application and frontend cache version to 0.6.0.
+- Expand README, architecture notes, roadmap and the advanced workspace guide.
+
+### Validation
+- Add integration coverage for scoped state, sheet validation, stale AI proposals, regeneration, document retrieval and SQLite backup validation.
+- CI checks Python compilation, JavaScript syntax and the full unittest suite.
+
+### Boundaries
+- Character sheets provide validated structured data and basic derived values, not a complete rules engine.
+- Document retrieval is local and lexical; scanned PDF OCR and vector search are not included.
+- Character gallery images remain local and are not passed to multimodal models.
+- AI changes require individual manual confirmation.
+
 ## 0.5.0 — 2026-12-30
 
 ### Added
