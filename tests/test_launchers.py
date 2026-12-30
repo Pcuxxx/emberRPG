@@ -61,7 +61,7 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("!state.chatId && tool.id !== 'backup'", source)
         self.assertIn("${renderToolDirectory()}", source)
         self.assertIn("Резервные копии", source)
-        self.assertIn("Создай игровую сцену", source)
+        self.assertIn("Сначала создай игровую сцену", source)
 
     def test_api_profile_save_uses_html_form_for_checkbox_and_blocks_duplicate_submit(self):
         source = (ROOT / "static/app.js").read_text(encoding="utf-8")
