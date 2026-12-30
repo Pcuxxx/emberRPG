@@ -412,7 +412,7 @@ async def fetch_models(provider: dict[str, Any]) -> dict[str, Any]:
                 # Gemini model names use "models/" prefixes and page tokens.
                 params: dict[str, str] = {"pageSize": "1000"}
                 for _ in range(10):
-                    response = await client.get(url, headers=headers, params=params)
+                    response = await client.get(url, headers=headers, params=params, timeout=httpx.Timeout(30.0))
                     response.raise_for_status()
                     body = response.json()
                     items = body.get("models", []) if isinstance(body, dict) else []
@@ -447,7 +447,7 @@ async def fetch_models(provider: dict[str, Any]) -> dict[str, Any]:
                 params: dict[str, str] = {"limit": "1000"}
                 for _ in range(5):
                     separator = "&" if "?" in url else "?"
-                    response = await client.get(url + separator + urlencode(params), headers=headers)
+                    response = await client.get(url + separator + urlencode(params), headers=headers, timeout=httpx.Timeout(30.0))
                     response.raise_for_status()
                     body = response.json()
                     items = body.get("data", []) if isinstance(body, dict) else []
@@ -468,7 +468,7 @@ async def fetch_models(provider: dict[str, Any]) -> dict[str, Any]:
                 separator = "&" if "?" in url else "?"
                 url = url + separator + urlencode({"limit": 500, "offset": 0})
                 for _ in range(5):
-                    response = await client.get(url, headers=headers)
+                    response = await client.get(url, headers=headers, timeout=httpx.Timeout(30.0))
                     response.raise_for_status()
                     body = response.json()
                     items = body.get("data", []) if isinstance(body, dict) else []
