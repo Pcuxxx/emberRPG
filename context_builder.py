@@ -150,7 +150,7 @@ def build_context(
     pending_user_message: str = "",
 ) -> tuple[list[dict[str, str]], dict[str, Any]]:
     try:
-        recent_max_messages = effective_recent_limit
+        recent_max_messages = max(0, int(mode_settings.get("recent_max_messages", 100)))
     except (TypeError, ValueError):
         recent_max_messages = 100
     # Pull only the tail that can contribute to live context. A zero setting
