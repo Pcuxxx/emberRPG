@@ -1,3 +1,13 @@
+## 0.7.3 — 2026-12-30
+
+### Changed
+- Translate all built-in Roleplay and D&D system instructions and block labels into Russian.
+- Localize the names and descriptions of all five bundled prompt presets; preset instructions were already Russian.
+- Migrate untouched English v2 defaults to Russian while preserving user-edited prompt bodies. Removed prompt blocks remain removed.
+
+### Validation
+- Add tests for the v2-to-v3 prompt migration, stock prompt localization and preservation of custom prompt text.
+
 ## 0.7.2 — 2026-12-30
 
 ### Fixed
