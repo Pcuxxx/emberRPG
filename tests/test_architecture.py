@@ -838,6 +838,8 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         self.assertEqual(len(attempts), 2)
         sleep.assert_awaited_once()
         self.assertIn("Провайдер временно недоступен", response.text)
+        self.assertIn("event: status\\ndata: ", response.text)
+        self.assertIn("event: delta\\ndata: ", response.text)
         self.assertIn("The provider recovered.", response.text)
         self.assertNotIn("event: error", response.text)
         with database.db() as conn:
