@@ -268,7 +268,7 @@ class BrowserSmokeTests(unittest.TestCase):
     def test_context_panel_uses_full_width_and_has_reliable_reopen_controls(self):
         page, errors = self.new_page(width=1440, height=900)
         try:
-            page.emulate_media(reduced_motion="no")
+            page.emulate_media(reduced_motion="no-preference")
             page.goto(self.base_url, wait_until="domcontentloaded")
             page.locator(".chat-page").wait_for()
             page.wait_for_function("() => document.documentElement.dataset.animations === 'on'")
@@ -343,7 +343,7 @@ class BrowserSmokeTests(unittest.TestCase):
         # The compact layout must keep both recovery controls inside the viewport.
         page, errors = self.new_page(width=390, height=844)
         try:
-            page.emulate_media(reduced_motion="no")
+            page.emulate_media(reduced_motion="no-preference")
             page.goto(self.base_url, wait_until="domcontentloaded")
             page.locator(".chat-page").wait_for()
             toggle = page.locator("#toggle-inspector")
