@@ -222,6 +222,44 @@ class BrowserSmokeTests(unittest.TestCase):
         finally:
             page.close()
 
+    def test_context_sidebar_toggle_persists_and_global_preferences_apply(self):
+        page, errors = self.new_page(width=768, height=850)
+        try:
+            page.goto(self.base_url, wait_until="domcontentloaded")
+            page.locator(".chat-page").wait_for()
+            toggle = page.locator("#toggle-inspector")
+            self.assertTrue(toggle.is_visible())
+            self.assertIn("inspector-open", page.locator("#app-shell").get_attribute("class") or "")
+
+            toggle.click()
+            page.wait_for_function(
+                "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'true'"
+            )
+            self.assertTrue(toggle.is_visible(), "The panel must remain reopenable after closing.")
+            toggle.click()
+            page.wait_for_function(
+                "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'false'"
+            )
+            self.assertIn("inspector-open", page.locator("#app-shell").get_attribute("class") or "")
+
+            page.locator("#open-settings").click()
+            form = page.locator("#app-preferences-form")
+            form.wait_for()
+            self.assertFalse(toggle.is_visible(), "The context toggle is only relevant to a chat scene.")
+            self.assertTrue(page.locator("#page-content").evaluate("(node) => node.classList.contains('page-enter')"))
+
+            form.locator('select[name="ui_density"]').select_option("compact")
+            animations = form.locator('input[name="ui_animations"]')
+            if animations.is_checked():
+                animations.uncheck()
+            form.get_by_role("button", name="Сохранить параметры приложения").click()
+            page.locator(".toast").filter(has_text="Настройки сохранены.").wait_for()
+            self.assertEqual(page.locator("html").get_attribute("data-density"), "compact")
+            self.assertEqual(page.locator("html").get_attribute("data-animations"), "off")
+            self.assertEqual(errors, [])
+        finally:
+            page.close()
+
     def test_main_and_advanced_pages_have_no_horizontal_overflow_at_common_widths(self):
         for width, height in ((1440, 900), (1024, 768), (768, 900), (390, 844)):
             for route in ("/", "/advanced"):

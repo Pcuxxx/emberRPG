@@ -38,10 +38,16 @@ from generation_manager import (
 from advanced_features import build_advanced_context, init_advanced_db, router as advanced_router
 from provider_routes import get_model_metadata, get_provider, router as provider_router
 from google_translate import translate_with_google
+from dnd_engine import (
+    contains_dnd_check_marker,
+    format_dnd_check_result,
+    parse_dnd_check,
+    roll_dnd_check,
+)
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.8.3"
+VERSION = "0.9.0"
 logger = logging.getLogger("ember")
 # Keep background lease timers isolated from tests or subsystems that patch
 # asyncio.sleep to accelerate provider retry/backoff paths.
@@ -343,6 +349,7 @@ def update_mode_config(mode: str, values: dict[str, Any]) -> dict[str, Any]:
         "memory_budget_tokens", "recall_budget_tokens", "lore_budget_tokens", "auto_summary", "summary_every",
         "summary_max_tokens", "memory_provider_id", "send_token_stats", "prompt_cache_enabled", "advanced_params",
         "recent_max_messages", "recall_max_messages", "summary_keep_recent",
+        "auto_dice_checks", "dnd_difficulty",
     }
     config = mode_config(mode)
     for key, value in values.items():
@@ -350,8 +357,15 @@ def update_mode_config(mode: str, values: dict[str, Any]) -> dict[str, Any]:
             continue
         if key in {"provider_id", "memory_provider_id"}:
             config[key] = str(value or "")
-        elif key in {"auto_summary", "send_token_stats", "prompt_cache_enabled"}:
-            config[key] = bool(value)
+        elif key in {"auto_summary", "send_token_stats", "prompt_cache_enabled", "auto_dice_checks"}:
+            config[key] = value is True or str(value).strip().lower() in {"true", "1", "on", "yes"}
+        elif key == "dnd_difficulty":
+            if mode != "dnd":
+                continue
+            difficulty = str(value or "standard").strip().lower()
+            if difficulty not in {"forgiving", "standard", "gritty"}:
+                raise ValueError("dnd_difficulty должен быть forgiving, standard или gritty.")
+            config[key] = difficulty
         elif key == "temperature":
             config[key] = max(0.0, min(2.0, float(value)))
         elif key == "top_p":
@@ -913,14 +927,24 @@ def delete_lore(lore_id: str):
 
 @app.post("/api/settings")
 def save_settings(item: SettingsInput):
-    allowed = {"user_name", "user_persona", "theme", "auto_translate", "translation_language"}
+    allowed = {
+        "user_name", "user_persona", "theme", "auto_translate", "translation_language",
+        "ui_animations", "ui_density", "context_panel_default", "confirm_before_delete",
+    }
+    boolean_settings = {
+        "auto_translate", "ui_animations", "context_panel_default", "confirm_before_delete",
+    }
     languages = {"Русский", "English", "Čeština", "Українська", "Polski", "Deutsch", "Français", "Español", "Italiano", "Português", "日本語", "中文", "한국어"}
     with db() as conn:
         for key, value in item.values.items():
             if key not in allowed:
                 continue
-            if key == "auto_translate":
+            if key in boolean_settings:
                 value = "true" if value is True or str(value).strip().lower() in {"true", "1", "on", "yes"} else "false"
+            elif key == "ui_density":
+                value = str(value or "comfortable").strip().lower()
+                if value not in {"comfortable", "compact"}:
+                    raise HTTPException(400, "Плотность интерфейса должна быть comfortable или compact.")
             elif key == "translation_language":
                 value = str(value or "Русский").strip()
                 if value not in languages:
@@ -1518,6 +1542,30 @@ async def send_message(chat_id: str, item: SendInput):
         extra_context=recorded_state,
         pending_user_message=text,
     )
+    if mode == "dnd":
+        auto_dice_checks = bool(config.get("auto_dice_checks", True))
+        difficulty = str(config.get("dnd_difficulty") or "standard")
+        difficulty_guidance = {
+            "forgiving": "Щадящий стиль: СЛ 5–10 для простых препятствий, 11–14 для заметного вызова, 15–18 для сложного; не превращай каждую сцену в угрозу.",
+            "standard": "Стандартный стиль: СЛ 10 для лёгкого вызова, 15 для среднего, 20 для трудного, 25 для крайне трудного; используй систему кампании, если она задаёт другие значения.",
+            "gritty": "Суровый стиль: используй стандартные СЛ, но учитывай ограниченные ресурсы, время, позицию и последствия; не повышай СЛ искусственно и предупреждай о явно смертельном риске.",
+        }.get(difficulty, "Используй разумные СЛ выбранной системы.")
+        dice_guidance = (
+            "Автопроверки ВКЛЮЧЕНЫ. Ты самостоятельно решаешь, нужна ли проверка. Если нужна, верни только служебный блок [[EMBER_DND_CHECK]] с корректным JSON и [[/EMBER_DND_CHECK]], без пояснительного текста. Сервер выполнит бросок d20 и пришлёт фактический итог; игрок не бросает кубик вручную. Если проверка не нужна, отвечай обычным повествованием. "
+            "Для модификатора используй только достоверные данные листа персонажа; если их нет, ставь 0. Не выдумывай результат броска и не показывай маркеры игроку."
+            if auto_dice_checks else
+            "Автопроверки ВЫКЛЮЧЕНЫ. Не используй маркеры [[EMBER_DND_CHECK]]. Когда проверка необходима, назови характеристику, навык, СЛ и ставку и попроси игрока выполнить бросок вручную."
+        )
+        prompt_messages.append({
+            "role": "system",
+            "content": (
+                "ДОПОЛНИТЕЛЬНЫЙ АРБИТРАЖ D&D (приоритетнее противоречащих инструкций ниже по истории контекста): "
+                "Не принимай описание желаемого исхода игроком за свершившийся факт. Разрешай его как попытку; успех определяют мир, правила и честная случайность. "
+                "Не подыгрывай, не гарантируй успех, не меняй задним числом последствия и не подгоняй NPC под волю игрока. "
+                "Не бросай кубик за простое, безопасное или невозможное действие: первое выполняется без проверки, второе требует другого подхода, третье невозможно в текущих условиях. "
+                f"{difficulty_guidance} {dice_guidance}"
+            ),
+        })
     provider["cacheable_system_blocks"] = int(context_metrics.get("cacheable_system_blocks", 0))
     if context_metrics.get("over_budget"):
         raise HTTPException(400, "Фиксированные промты и контекст превышают лимит. Сократи карточку, лорбук или увеличь бюджет контекста в настройках режима.")
@@ -1577,12 +1625,13 @@ async def send_message(chat_id: str, item: SendInput):
             context_metrics["model_context_limit"] = model_context_limit
             context_metrics["model_max_output_tokens"] = (model_metadata or {}).get("max_output_tokens")
             yield f"event: context\ndata: {json.dumps(context_metrics, ensure_ascii=False)}\n\n"
-            # Some compatible endpoints occasionally finish an otherwise successful
-            # stream without returning any text. Retry that specific case once.
-            # Provider errors and partial answers are never replayed automatically.
+            # The first D&D pass may return a private check proposal. Buffer it so
+            # internal markers and model-invented roll values never reach the player.
+            auto_dnd_checks = mode == "dnd" and bool(config.get("auto_dice_checks", True))
             for attempt in range(2):
                 attempt_chunks: list[str] = []
-                chunks = attempt_chunks  # preserve partial text if this stream fails or is cancelled
+                if not auto_dnd_checks:
+                    chunks = attempt_chunks  # preserve partial text for ordinary streamed responses
                 attempt_usage: dict[str, Any] = {}
                 attempt_model = provider["model"]
                 try:
@@ -1600,7 +1649,8 @@ async def send_message(chat_id: str, item: SendInput):
                                         attempt_model,
                                         first_text_token_ms,
                                     )
-                                yield f"event: delta\ndata: {json.dumps({'text': delta}, ensure_ascii=False)}\n\n"
+                                if not auto_dnd_checks:
+                                    yield f"event: delta\ndata: {json.dumps({'text': delta}, ensure_ascii=False)}\n\n"
                         elif kind == "usage":
                             attempt_usage.update(event.get("usage", {}))
                         elif kind == "meta":
@@ -1634,34 +1684,95 @@ async def send_message(chat_id: str, item: SendInput):
                     continue
 
                 attempt_text = "".join(attempt_chunks).strip()
-                if attempt_text:
-                    chunks = attempt_chunks
-                    usage = attempt_usage
-                    actual_model = attempt_model
-                    if usage:
-                        yield f"event: usage\ndata: {json.dumps(usage, ensure_ascii=False)}\n\n"
-                    break
-
-                if attempt == 0:
-                    logger.warning(
-                        "GENERATION EMPTY RESPONSE | chat=%s | model=%s | retry=1/1",
-                        chat_id[:8],
-                        attempt_model,
-                    )
-                    yield (
-                        "event: status\ndata: "
-                        + json.dumps(
-                            {"message": "Модель не прислала текст. Повторяю запрос один раз…"},
-                            ensure_ascii=False,
+                if not attempt_text:
+                    if attempt == 0:
+                        logger.warning(
+                            "GENERATION EMPTY RESPONSE | chat=%s | model=%s | retry=1/1",
+                            chat_id[:8],
+                            attempt_model,
                         )
-                        + "\n\n"
+                        yield (
+                            "event: status\ndata: "
+                            + json.dumps(
+                                {"message": "Модель не прислала текст. Повторяю запрос один раз…"},
+                                ensure_ascii=False,
+                            )
+                            + "\n\n"
+                        )
+                        continue
+                    raise RuntimeError(
+                        "Модель дважды завершила запрос без текстового ответа. "
+                        "Проверь модель, лимит генерации и совместимость API."
                     )
-                    continue
 
-                raise RuntimeError(
-                    "Модель дважды завершила запрос без текстового ответа. "
-                    "Проверь модель, лимит генерации и совместимость API."
-                )
+                actual_model = attempt_model
+                usage = attempt_usage
+                if auto_dnd_checks:
+                    check = parse_dnd_check(attempt_text)
+                    if check is None:
+                        # No check was needed. Reveal the buffered narration as a normal answer.
+                        chunks = [attempt_text]
+                        yield f"event: delta\ndata: {json.dumps({'text': attempt_text}, ensure_ascii=False)}\n\n"
+                    else:
+                        # Only the local engine generates the random d20 result.
+                        check_result = roll_dnd_check(check)
+                        check_text = format_dnd_check_result(check_result)
+                        chunks = [check_text]
+                        yield f"event: delta\ndata: {json.dumps({'text': check_text + chr(10) + chr(10)}, ensure_ascii=False)}\n\n"
+                        yield (
+                            "event: status\ndata: "
+                            + json.dumps({"message": "Проверка разрешена сервером. Мастер учитывает результат…"}, ensure_ascii=False)
+                            + "\n\n"
+                        )
+                        followup_messages = [
+                            *prompt_messages,
+                            {"role": "assistant", "content": attempt_text},
+                            {
+                                "role": "user",
+                                "content": (
+                                    "Проверка уже выполнена локальным движком. Это окончательный результат, не меняй его, "
+                                    "не делай повторный бросок и не проси игрока бросать кубик. "
+                                    "Учитывай и успех/провал, и ставку проверки. Продолжи сцену и опиши правдоподобные последствия, "
+                                    "реакцию мира и NPC. Не используй служебный маркер проверки повторно.\n\n"
+                                    + check_text
+                                ),
+                            },
+                        ]
+                        narration_chunks: list[str] = []
+                        narration_usage: dict[str, Any] = {}
+                        narration_model = actual_model
+                        async for event in stream_completion_events(provider, followup_messages, generation):
+                            kind = event.get("type")
+                            if kind == "delta":
+                                delta = str(event.get("text", ""))
+                                if delta:
+                                    narration_chunks.append(delta)
+                                    if first_text_token_ms is None and delta.strip():
+                                        first_text_token_ms = (time.perf_counter() - started) * 1000
+                            elif kind == "usage":
+                                narration_usage.update(event.get("usage", {}))
+                            elif kind == "meta":
+                                narration_model = str(event.get("model") or narration_model)
+                        narration = "".join(narration_chunks).strip()
+                        if not narration:
+                            raise RuntimeError("Мастер получил результат проверки, но не смог описать её последствия.")
+                        if contains_dnd_check_marker(narration):
+                            raise RuntimeError("Модель повторно вернула служебную проверку вместо описания последствий.")
+                        chunks.extend(["\n\n", narration])
+                        yield f"event: delta\ndata: {json.dumps({'text': narration}, ensure_ascii=False)}\n\n"
+                        actual_model = narration_model
+                        for key, value in narration_usage.items():
+                            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                                previous = usage.get(key, 0)
+                                usage[key] = previous + value if isinstance(previous, (int, float)) else value
+                            else:
+                                usage[key] = value
+                else:
+                    chunks = attempt_chunks
+
+                if usage:
+                    yield f"event: usage\ndata: {json.dumps(usage, ensure_ascii=False)}\n\n"
+                break
 
             full_text = "".join(chunks).strip()
             if not full_text:
