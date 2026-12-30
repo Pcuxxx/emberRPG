@@ -208,14 +208,14 @@ class LauncherTests(unittest.TestCase):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
         stylesheets = [line for line in html.splitlines() if 'rel="stylesheet"' in line]
         self.assertEqual(len(stylesheets), 1)
-        self.assertIn("styles.css?v=0.8.1", stylesheets[0])
+        self.assertIn("styles.css?v=0.8.2", stylesheets[0])
         self.assertNotIn("theme-022.css", html)
         self.assertNotIn("ember-polish.css", html)
 
     def test_current_brand_asset_is_the_svg_monogram(self):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
-        self.assertIn('href="/static/icon.svg?v=0.8.1"', html)
-        self.assertIn('src="/static/icon.svg?v=0.8.1"', html)
+        self.assertIn('href="/static/icon.svg?v=0.8.2"', html)
+        self.assertIn('src="/static/icon.svg?v=0.8.2"', html)
 
 
 if __name__ == "__main__":
