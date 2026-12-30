@@ -72,6 +72,9 @@ def _relevant_old_messages(chat_id: str, current_message: str, recent_ids: set[s
                 "SELECT id,role,content,created_at FROM messages WHERE chat_id=? AND role IN ('user','assistant') AND status='complete' ORDER BY created_at ASC, rowid ASC",
                 (chat_id,),
             ).fetchall()
+    # FTS returns rows by relevance, not time. Sort the candidate window by its
+    # actual timestamps before applying the small recency boost below.
+    rows = sorted(rows, key=lambda row: (str(row["created_at"] or ""), str(row["id"])))
     candidates: list[tuple[float, dict[str, str]]] = []
     total = max(1, len(rows))
     for index, row in enumerate(rows):

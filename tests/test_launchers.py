@@ -85,6 +85,15 @@ class LauncherTests(unittest.TestCase):
             "Use $$() / querySelectorAll for collection operations.",
         )
 
+    def test_chat_generation_can_be_stopped_and_scene_export_is_available(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        self.assertIn("new AbortController()", source)
+        self.assertIn("signal: controller.signal", source)
+        self.assertIn("function stopCurrentGeneration(", source)
+        self.assertIn('id="stop-generation"', source)
+        self.assertIn('id="chat-export-button"', source)
+        self.assertIn("/export", source)
+
     def test_mobile_and_reduced_motion_styles_exist(self):
         source = (ROOT / "static/styles.css").read_text(encoding="utf-8")
         self.assertIn("@media (max-width:820px)", source)

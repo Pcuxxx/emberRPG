@@ -716,3 +716,21 @@ button:disabled { opacity:.5; cursor:not-allowed; }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after { scroll-behavior:auto!important; animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; }
 }
+
+
+/* Generation controls and scene export */
+.stop-button {
+  min-height:29px;
+  padding:0 10px;
+  border:1px solid #805047;
+  border-radius:5px;
+  color:#e3a79a;
+  background:#2b211e;
+  font-size:10px;
+  font-weight:600;
+  cursor:pointer;
+}
+.stop-button:hover { border-color:#a66a5e; color:#f1c0b5; background:#392724; }
+.stop-button[hidden],.send-button[hidden] { display:none!important; }
+.chat-heading-actions .subtle-button { white-space:nowrap; }
+.message-status { padding:6px 8px; border-left:2px solid #98614f; color:#c8a18e; background:#211f1b; line-height:1.5; }

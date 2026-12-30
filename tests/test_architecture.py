@@ -10,7 +10,7 @@ import database
 from context_builder import build_context, memory_snapshot, save_memory
 from providers import _normalize_usage, build_anthropic_payload
 from fastapi.testclient import TestClient
-from app import app
+from app import app, mark_interrupted_message
 
 
 class TemporaryDatabaseCase(unittest.TestCase):
@@ -199,13 +199,13 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.4.2")
+        self.assertEqual(response.json()["version"], "0.4.3")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("RPG workspace", response.text)
-        self.assertIn("v0.4.2", response.text)
+        self.assertIn("v0.4.3", response.text)
         self.assertIn("/static/icon.svg?v=0.4.2", response.text)
         self.assertIn("/static/styles.css?v=0.4.2", response.text)
 
@@ -232,6 +232,74 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("{{api_key}}", response.json()["detail"])
 
+
+    def test_markdown_export_contains_full_history_and_original_translation(self):
+        chat = self.client.post("/api/chats", json={
+            "mode": "roleplay", "title": "Встреча у старого моста"
+        }).json()
+        now = database.utc_now()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                ("export-user", chat["id"], "user", "Я открываю старую дверь.", "complete", now),
+            )
+            conn.execute(
+                "INSERT INTO messages(id,chat_id,role,content,original_content,status,model,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                ("export-assistant", chat["id"], "assistant", "The door opens.", "Дверь открывается.", "complete", "mock-model", now),
+            )
+        response = self.client.get(f"/api/chats/{chat['id']}/export")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("text/markdown", response.headers.get("content-type", ""))
+        self.assertIn("filename*=UTF-8''", response.headers.get("content-disposition", ""))
+        self.assertIn("# Встреча у старого моста", response.text)
+        self.assertIn("Я открываю старую дверь.", response.text)
+        self.assertIn("The door opens.", response.text)
+        self.assertIn("Дверь открывается.", response.text)
+        missing = self.client.get("/api/chats/missing-scene/export")
+        self.assertEqual(missing.status_code, 404)
+
+    def test_interrupted_generation_is_persisted_instead_of_left_streaming(self):
+        chat = self.client.post("/api/chats", json={
+            "mode": "roleplay", "title": "Interrupted scene"
+        }).json()
+        now = database.utc_now()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                ("interrupted-assistant", chat["id"], "assistant", "", "streaming", now),
+            )
+        mark_interrupted_message("interrupted-assistant", "Partial answer from model.", 1200)
+        saved = self.client.get(f"/api/chats/{chat['id']}").json()
+        assistant = next(message for message in saved["messages"] if message["id"] == "interrupted-assistant")
+        self.assertEqual(assistant["status"], "interrupted")
+        self.assertEqual(assistant["content"], "Partial answer from model.")
+        self.assertEqual(assistant["duration_ms"], 1200)
+
+    def test_empty_provider_stream_is_saved_as_failed_not_complete(self):
+        provider = self.client.post("/api/providers", json={
+            "name": "Empty mock", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
+            "model": "empty-model", "auth_mode": "none", "stream_usage": False,
+        }).json()
+        self.client.post("/api/mode-settings/roleplay", json={"values": {
+            "provider_id": provider["id"], "auto_summary": False,
+        }})
+        chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Empty answer"}).json()
+
+        async def empty_stream(_provider, _messages, _generation):
+            if False:
+                yield {}
+
+        with patch("app.stream_completion_events", empty_stream):
+            response = self.client.post(
+                f"/api/chats/{chat['id']}/send",
+                json={"message": "Start the scene."},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("event: error", response.text)
+        saved = self.client.get(f"/api/chats/{chat['id']}").json()
+        assistant = [message for message in saved["messages"] if message["role"] == "assistant"][-1]
+        self.assertEqual(assistant["status"], "failed")
+        self.assertIn("без текстового ответа", assistant["content"])
 
     def test_streaming_send_persists_provider_usage(self):
         provider_response = self.client.post("/api/providers", json={

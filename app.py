@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import secrets
@@ -8,9 +9,10 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -22,7 +24,7 @@ from google_translate import translate_with_google
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 
 
 @asynccontextmanager
@@ -373,6 +375,20 @@ async def update_memory_summary(chat_id: str, mode: str, primary_provider: dict[
         }
     except Exception as exc:
         return {"ok": False, "message": f"Не удалось обновить память: {exc}"}
+
+
+def mark_interrupted_message(message_id: str, partial_text: str, duration_ms: int) -> None:
+    """Persist partial output when a streaming client disconnects or presses Stop."""
+    content = partial_text.strip() or "Генерация остановлена пользователем."
+    with db() as conn:
+        row = conn.execute("SELECT chat_id FROM messages WHERE id=? AND status='streaming'", (message_id,)).fetchone()
+        if not row:
+            return
+        conn.execute(
+            "UPDATE messages SET content=?,status='interrupted',duration_ms=? WHERE id=? AND status='streaming'",
+            (content, max(0, int(duration_ms)), message_id),
+        )
+        conn.execute("UPDATE chats SET updated_at=? WHERE id=?", (utc_now(), row["chat_id"]))
 
 
 def roll_expression(expression: str) -> dict[str, Any]:
@@ -943,6 +959,56 @@ def get_chat(chat_id: str):
     return {"chat": chat, "messages": messages, "memory": memory_snapshot(chat_id), "usage_totals": usage}
 
 
+@app.get("/api/chats/{chat_id}/export")
+def export_chat_markdown(chat_id: str):
+    chat = one_row(
+        """SELECT c.*, ch.name AS character_name, ca.name AS campaign_name
+           FROM chats c
+           LEFT JOIN characters ch ON ch.id=c.character_id
+           LEFT JOIN campaigns ca ON ca.id=c.campaign_id
+           WHERE c.id=?""",
+        (chat_id,),
+    )
+    if not chat:
+        raise HTTPException(404, "Сцена не найдена")
+    messages = all_rows(
+        "SELECT role,content,original_content,status,model,created_at FROM messages WHERE chat_id=? ORDER BY created_at ASC,rowid ASC",
+        (chat_id,),
+    )
+    mode_label = "D&D" if chat.get("mode") == "dnd" else "Roleplay"
+    lines = [
+        f"# {chat['title']}",
+        "",
+        f"- Режим: {mode_label}",
+        f"- Создана: {chat.get('created_at') or 'неизвестно'}",
+    ]
+    if chat.get("character_name"):
+        lines.append(f"- Персонаж: {chat['character_name']}")
+    if chat.get("campaign_name"):
+        lines.append(f"- Кампания: {chat['campaign_name']}")
+    lines.extend(["", "---", ""])
+    for message in messages:
+        role = "Игрок" if message["role"] == "user" else (
+            "Бросок кубика" if message.get("model") == "Dice roller" else "Рассказчик"
+        )
+        timestamp = str(message.get("created_at") or "")
+        status = str(message.get("status") or "complete")
+        if status != "complete":
+            role += f" · {status}"
+        lines.extend([f"## {role}", "", f"*{timestamp}*" if timestamp else "", "", str(message.get("content") or ""), ""])
+        original = str(message.get("original_content") or "")
+        if original and original != str(message.get("content") or ""):
+            lines.extend(["<details>", "<summary>Оригинал до перевода</summary>", "", original, "", "</details>", ""])
+    content = "\n".join(lines).rstrip() + "\n"
+    slug = re.sub(r"[^\w.-]+", "-", str(chat.get("title") or ""), flags=re.UNICODE).strip("-.")[:64] or "scene"
+    filename = f"{slug}.md"
+    return Response(
+        content=content,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename=\"ember-scene.md\"; filename*=UTF-8''{quote(filename)}"},
+    )
+
+
 @app.put("/api/chats/{chat_id}/memory")
 def edit_chat_memory(chat_id: str, item: MemoryInput):
     if not one_row("SELECT id FROM chats WHERE id=?", (chat_id,)):
@@ -1079,12 +1145,12 @@ async def send_message(chat_id: str, item: SendInput):
         chunks: list[str] = []
         usage: dict[str, Any] = {}
         actual_model = provider["model"]
-        if memory_notice:
-            yield f"event: status\ndata: {json.dumps({'message': memory_notice}, ensure_ascii=False)}\n\n"
-        context_metrics["model_context_limit"] = model_context_limit
-        context_metrics["model_max_output_tokens"] = (model_metadata or {}).get("max_output_tokens")
-        yield f"event: context\ndata: {json.dumps(context_metrics, ensure_ascii=False)}\n\n"
         try:
+            if memory_notice:
+                yield f"event: status\ndata: {json.dumps({'message': memory_notice}, ensure_ascii=False)}\n\n"
+            context_metrics["model_context_limit"] = model_context_limit
+            context_metrics["model_max_output_tokens"] = (model_metadata or {}).get("max_output_tokens")
+            yield f"event: context\ndata: {json.dumps(context_metrics, ensure_ascii=False)}\n\n"
             async for event in stream_completion_events(provider, prompt_messages, generation):
                 kind = event.get("type")
                 if kind == "delta":
@@ -1099,6 +1165,8 @@ async def send_message(chat_id: str, item: SendInput):
                     actual_model = str(event.get("model") or actual_model)
                     yield f"event: meta\ndata: {json.dumps({'model': actual_model}, ensure_ascii=False)}\n\n"
             full_text = "".join(chunks).strip()
+            if not full_text:
+                raise RuntimeError("Модель завершила запрос без текстового ответа.")
             original_text = full_text
             did_translate = False
             settings = setting_map()
@@ -1140,10 +1208,25 @@ async def send_message(chat_id: str, item: SendInput):
                 "translation_language": translation_language if did_translate else "",
             }
             yield f"event: done\ndata: {json.dumps(done, ensure_ascii=False)}\n\n"
+        except asyncio.CancelledError:
+            mark_interrupted_message(
+                assistant_id,
+                "".join(chunks),
+                int((time.perf_counter() - started) * 1000),
+            )
+            raise
         except Exception as exc:
             error_text = str(exc) or exc.__class__.__name__
+            partial_text = "".join(chunks).strip()
+            failure_text = (
+                partial_text + "\n\n⚠️ Генерация завершилась с ошибкой: " + error_text
+                if partial_text else "Ошибка генерации: " + error_text
+            )
             with db() as conn:
-                conn.execute("UPDATE messages SET content=?,status='failed',duration_ms=? WHERE id=?", ("Ошибка генерации: " + error_text, int((time.perf_counter() - started) * 1000), assistant_id))
+                conn.execute(
+                    "UPDATE messages SET content=?,status='failed',duration_ms=? WHERE id=?",
+                    (failure_text, int((time.perf_counter() - started) * 1000), assistant_id),
+                )
             yield f"event: error\ndata: {json.dumps({'message': error_text}, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"})

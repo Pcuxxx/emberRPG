@@ -1,3 +1,18 @@
+## 0.4.3 — 2026-12-30
+
+### Added
+- Stop control for a running response. The partial answer is saved instead of being discarded.
+- Cancel an in-flight response automatically when switching to another scene or mode.
+- Export a complete scene to Markdown, including timestamps, character/campaign metadata, incomplete/interrupted entries and original text for translated replies.
+
+### Fixed
+- Persist interrupted streams when a browser tab closes, a request is cancelled or the user presses Stop. Interrupted messages no longer remain stuck in the streaming state.
+- Preserve partial generated text when a provider fails after sending some chunks.
+- Treat an empty provider response as a failed generation instead of a successful blank message.
+- Calculate the old-message retrieval recency boost from message timestamps, not the FTS relevance rank.
+
+### Validation
+- Add tests for Markdown export, interrupted-message persistence and empty provider responses.
 ## 0.4.2 — 2026-12-30
 
 ### Fixed
