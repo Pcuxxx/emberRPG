@@ -1,3 +1,19 @@
+## 0.7.1 — 2026-12-30
+
+### Fixed
+- Include all root-level Python modules in release archives. This fixes the v0.7.0 ZIP, which omitted `advanced_features.py` and failed at startup with `ModuleNotFoundError`.
+- Move SQLite WAL configuration to database initialization instead of repeating it for every short-lived connection.
+- Backfill the SQLite FTS index once per database instead of running a correlated full-history scan on every launch.
+- Bound chat-list previews and remove unused global token-usage aggregation from the initial bootstrap request.
+
+### Performance
+- Load the latest 100 messages when opening a scene and fetch older messages in chronological pages on demand.
+- Preserve the reader's scroll position when earlier transcript pages are prepended.
+- Keep the complete transcript in SQLite; generation context, memory retrieval and Markdown export are not truncated by UI pagination.
+
+### Validation
+- Add regression tests for release archive contents, one-time FTS backfill and complete paginated transcript retrieval.
+
 ## 0.7.0 — 2026-12-30
 
 ### Memory and context
