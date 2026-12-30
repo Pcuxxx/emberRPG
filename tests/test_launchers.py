@@ -56,6 +56,13 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("Все инструменты раздела", source)
         self.assertIn("10 инструментов", source)
 
+    def test_game_systems_tool_directory_keeps_backup_available_without_a_scene(self):
+        source = (ROOT / "static/advanced.js").read_text(encoding="utf-8")
+        self.assertIn("!state.chatId && tool.id !== 'backup'", source)
+        self.assertIn("${renderToolDirectory()}", source)
+        self.assertIn("Резервные копии", source)
+        self.assertIn("Создай игровую сцену", source)
+
     def test_api_profile_save_uses_html_form_for_checkbox_and_blocks_duplicate_submit(self):
         source = (ROOT / "static/app.js").read_text(encoding="utf-8")
         handler = source.split("async function saveApiProfile(event) {", 1)[1].split(
