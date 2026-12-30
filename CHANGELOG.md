@@ -1,3 +1,14 @@
+## 0.9.0 — 2026-12-31
+
+- Replace player-directed D&D outcomes with independent world adjudication: player declarations are treated as attempts, not guaranteed success.
+- Add server-side automatic d20 checks. The model proposes whether a check is required, the ability, skill, DC and modifier; the local engine generates the random roll and calculates the result.
+- Keep the private check protocol out of visible chat output, then ask the model to narrate consequences using the actual server result.
+- Add D&D campaign difficulty and automatic-check controls, while preserving manual /roll as an option.
+- Add global application preferences for animation, compact density, context-panel default state and destructive-action confirmations.
+- Make the context panel collapse the desktop grid without leaving an empty column, and expose a persistent reopen control with a responsive drawer on narrow screens.
+- Add animated page transitions, motion-preference handling and layout overflow guards.
+- Refresh the D&D prompt defaults and both D&D preset packs; add regression tests for dice adjudication, settings and sidebar behavior.
+- Bump application and frontend cache-busting versions to 0.9.0.
 ## 0.8.3 — 2026-12-30
 
 - Prevent character editor from closing on backdrop clicks.

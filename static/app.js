@@ -24,6 +24,7 @@
     sending: false,
     activeSend: null,
     inspectorVisible: true,
+    inspectorPreferenceRequest: 0,
   };
 
   const templates = {
@@ -270,11 +271,79 @@
     setTimeout(() => node.remove(), 3900);
   }
 
+  function applyAppPreferences() {
+    const settings = state.data?.settings || {};
+    const root = document.documentElement;
+    root.dataset.animations = settings.ui_animations === 'false' ? 'off' : 'on';
+    root.dataset.density = settings.ui_density === 'compact' ? 'compact' : 'comfortable';
+  }
+
+  function syncInspectorPanel() {
+    const shell = $('#app-shell');
+    const inspector = $('#inspector');
+    const globalToggle = $('#toggle-inspector');
+    const chatToggle = $('#chat-context-button');
+    const activePage = state.page === 'chat';
+    const visible = activePage && state.inspectorVisible;
+    shell?.classList.toggle('inspector-open', visible);
+    shell?.classList.toggle('inspector-collapsed', !visible);
+    if (inspector) {
+      inspector.setAttribute('aria-hidden', String(!visible));
+      if (visible) inspector.removeAttribute('inert');
+      else inspector.setAttribute('inert', '');
+    }
+    if (globalToggle) {
+      globalToggle.hidden = !activePage;
+      globalToggle.setAttribute('aria-expanded', String(visible));
+      globalToggle.title = visible ? 'Скрыть контекст сцены' : 'Показать контекст сцены';
+      globalToggle.setAttribute('aria-label', globalToggle.title);
+    }
+    if (chatToggle) {
+      chatToggle.textContent = visible ? 'Скрыть контекст' : 'Показать контекст';
+      chatToggle.setAttribute('aria-expanded', String(visible));
+    }
+  }
+
+  async function setInspectorVisible(visible) {
+    const next = !!visible;
+    if (state.inspectorVisible === next) return;
+    state.inspectorVisible = next;
+    syncInspectorPanel();
+    if (!state.data) return;
+    const requestId = ++state.inspectorPreferenceRequest;
+    const previous = state.data.settings.context_panel_default;
+    state.data.settings.context_panel_default = String(next);
+    try {
+      const settings = await api('/api/settings', {
+        method: 'POST',
+        body: JSON.stringify({ values: { context_panel_default: next } }),
+      });
+      if (requestId === state.inspectorPreferenceRequest) state.data.settings = settings;
+    } catch (error) {
+      if (requestId === state.inspectorPreferenceRequest) {
+        state.inspectorVisible = previous !== 'false';
+        state.data.settings.context_panel_default = previous ?? 'true';
+        syncInspectorPanel();
+        toast('Не удалось сохранить видимость контекстной панели: ' + error.message, 'error');
+      }
+    }
+  }
+
+  function animatePageTransition() {
+    const content = $('#page-content');
+    if (!content || document.documentElement.dataset.animations === 'off') return;
+    content.classList.remove('page-enter');
+    void content.offsetWidth;
+    content.classList.add('page-enter');
+  }
+
   function setPage(page) {
     state.page = page;
-    $$('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', item.dataset.page === page));
+    $('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', item.dataset.page === page));
     renderTopbar();
     renderPage();
+    syncInspectorPanel();
+    animatePageTransition();
   }
 
   function setModeMenu(open) {
@@ -346,6 +415,7 @@
       settings: renderSettingsPage,
     };
     (pages[state.page] || renderChatPage)();
+    syncInspectorPanel();
   }
 
   function currentCharacter() {
@@ -392,7 +462,7 @@
           </form>
         </div>
       </section>`;
-    $('#inspector').style.display = state.inspectorVisible ? '' : 'none';
+    syncInspectorPanel();
     renderInspector();
     bindChatEvents();
     $$('[data-original-toggle]').forEach((button) => button.addEventListener('click', () => {
@@ -496,11 +566,8 @@
       openDiceModal();
     });
     $('#prompt-preview-button')?.addEventListener('click', () => { setPage('prompts'); });
-    $('#chat-context-button')?.addEventListener('click', (event) => {
-      state.inspectorVisible = !state.inspectorVisible;
-      $('#inspector').style.display = state.inspectorVisible ? '' : 'none';
-      event.currentTarget.textContent = state.inspectorVisible ? 'Скрыть контекст' : 'Показать контекст';
-      event.currentTarget.setAttribute('aria-expanded', String(state.inspectorVisible));
+    $('#chat-context-button')?.addEventListener('click', () => {
+      setInspectorVisible(!state.inspectorVisible);
     });
     $('#chat-export-button')?.addEventListener('click', () => {
       if (!state.chatId) return;
@@ -513,7 +580,7 @@
     });
     $('#stop-generation')?.addEventListener('click', () => stopCurrentGeneration());
     $('#chat-delete-button')?.addEventListener('click', async () => {
-      if (await confirmInApp('Удалить сцену', 'Сцена и вся её переписка будут удалены без возможности восстановления.', { confirmLabel: 'Удалить сцену' })) {
+      if (await confirmDestructive('Удалить сцену', 'Сцена и вся её переписка будут удалены без возможности восстановления.', { confirmLabel: 'Удалить сцену' })) {
         deleteCurrentChat().catch((error) => toast(error.message, 'error'));
       }
     });
@@ -880,6 +947,11 @@
     modalReturnFocus = null;
   }
 
+  async function confirmDestructive(title, message, options = {}) {
+    if (state.data?.settings?.confirm_before_delete === 'false') return true;
+    return confirmInApp(title, message, options);
+  }
+
   function confirmInApp(title, message, options = {}) {
     return new Promise((resolve) => {
       let settled = false;
@@ -968,7 +1040,7 @@
 
 
   async function renderStatePage() {
-    $('#inspector').style.display = 'none';
+    syncInspectorPanel();
     const chatId = state.chatId;
     if (!chatId) {
       $('#page-content').innerHTML = `<div class="page-wrap"><div class="empty-library"><strong>Сначала открой сцену</strong><p>Игровое состояние хранится отдельно для каждой сцены. Создай или выбери сцену в левой панели.</p></div></div>`;
@@ -1087,7 +1159,7 @@
       const collection = button.dataset.gameDelete;
       const id = button.dataset.id;
       const labels = { stats: 'показатель', inventory: 'предмет', relationships: 'отношение', events: 'запись журнала' };
-      if (!await confirmInApp('Удалить запись', `Удалить эту запись (${labels[collection] || 'элемент'})? Это действие нельзя отменить.`, { confirmLabel: 'Удалить' })) return;
+      if (!await confirmDestructive('Удалить запись', `Удалить эту запись (${labels[collection] || 'элемент'})? Это действие нельзя отменить.`, { confirmLabel: 'Удалить' })) return;
       try {
         await api(`/api/chats/${encodeURIComponent(state.chatId)}/state/${collection}/${encodeURIComponent(id)}`, { method: 'DELETE' });
         await refreshGameState();
@@ -1174,7 +1246,7 @@
   }
 
   function renderCharactersPage() {
-    $('#inspector').style.display = 'none';
+    syncInspectorPanel();
     $('#page-content').innerHTML = `<div class="page-wrap">
       <div class="page-title-row"><div><div class="page-kicker">БИБЛИОТЕКА</div><h1 class="page-title">Персонажи</h1><p class="page-description">Карточки персонажей, NPC и игровые персоны. Поля карточки попадут в контекст сцены, когда персонаж будет выбран.</p></div><div style="display:flex;gap:7px;flex-wrap:wrap"><button class="secondary-button" id="import-character">Импорт JSON-карточки</button><button class="primary-button" id="new-character">+ Новый персонаж</button><input id="character-file" type="file" accept=".json,application/json" hidden></div></div>
       ${state.data.characters.length ? `<div class="card-grid">${state.data.characters.map((c) => `<article class="entity-card" data-edit-character="${esc(c.id)}"><div class="entity-card-top"><div class="entity-monogram">${esc((c.name || 'П').slice(0,1).toUpperCase())}</div><span class="tag">${esc(c.tags?.[0] || 'Персонаж')}</span></div><h3>${esc(c.name)}</h3><div class="entity-subtitle">${esc([c.race, c.character_class].filter(Boolean).join(' · ') || c.subtitle || 'Без подзаголовка')}</div><p>${esc(c.description || c.abilities || c.personality || 'Добавь описание и характер персонажа.')}</p><div class="entity-card-foot"><span>${c.tags?.length ? c.tags.map((t) => `#${esc(t)}`).join(' ') : 'Карточка персонажа'}</span><span>Изменить ↗</span></div></article>`).join('')}</div>` : `<div class="empty-library"><strong>Пока нет персонажей</strong>Создай первого персонажа или импортируй карточку JSON.</div>`}
@@ -1409,7 +1481,7 @@
         } catch (error) { toast(error.message, 'error'); }
       });
       $('#delete-character')?.addEventListener('click', async () => {
-        if (!await confirmInApp('Удалить персонажа', `Персонаж «${character.name}» будет удалён из библиотеки.`)) return;
+        if (!await confirmDestructive('Удалить персонажа', `Персонаж «${character.name}» будет удалён из библиотеки.`)) return;
         try {
           await api(`/api/characters/${character.id}`, { method: 'DELETE' });
           if (draftTimer) clearTimeout(draftTimer);
@@ -1434,7 +1506,7 @@
   }
 
   function renderCampaignsPage() {
-    $('#inspector').style.display = 'none';
+    syncInspectorPanel();
     $('#page-content').innerHTML = `<div class="page-wrap">
       <div class="page-title-row"><div><div class="page-kicker">МИРЫ И ПРИКЛЮЧЕНИЯ</div><h1 class="page-title">Кампании</h1><p class="page-description">Сюда складываются сеттинг, правила, заметки сессий и важные факты. Кампания подключается к сцене и становится частью системного контекста.</p></div><button class="primary-button" id="new-campaign">+ Новая кампания</button></div>
       ${state.data.campaigns.length ? `<div class="card-grid">${state.data.campaigns.map((c) => `<article class="entity-card" data-edit-campaign="${esc(c.id)}"><div class="entity-card-top"><div class="entity-monogram">⌖</div><span class="tag">${esc(c.system || 'Своя система')}</span></div><h3>${esc(c.name)}</h3><div class="entity-subtitle">${esc([c.genre, c.tone].filter(Boolean).join(' · ') || 'Мир и правила')}</div><p>${esc(c.world || c.setting || c.notes || 'Добавь описание мира, фракции и правила кампании.')}</p><div class="entity-card-foot"><span>${c.notes ? 'Есть заметки' : 'Новая кампания'}</span><span>Изменить ↗</span></div></article>`).join('')}</div>` : `<div class="empty-library"><strong>Кампаний пока нет</strong>Создай мир для D&D или отдельной ролевой истории.</div>`}
@@ -1474,7 +1546,7 @@
         } catch (error) { toast(error.message, 'error'); }
       });
       $('#delete-campaign')?.addEventListener('click', async () => {
-        if (!await confirmInApp('Удалить мир', `Мир «${campaign.name}» будет удалён из библиотеки.`)) return;
+        if (!await confirmDestructive('Удалить мир', `Мир «${campaign.name}» будет удалён из библиотеки.`)) return;
         try {
           await api(`/api/campaigns/${campaign.id}`, { method: 'DELETE' });
           closeModal(); await loadBootstrap(false); renderPage(); toast('Мир удалён.');
@@ -1484,7 +1556,7 @@
   }
 
   function renderLorePage() {
-    $('#inspector').style.display = 'none';
+    syncInspectorPanel();
     $('#page-content').innerHTML = `<div class="page-wrap">
       <div class="page-title-row"><div><div class="page-kicker">ДИНАМИЧЕСКИЙ КОНТЕКСТ</div><h1 class="page-title">База знаний</h1><p class="page-description">Записи лорбука добавляются в запрос, когда ключевые слова встречаются в текущей сцене или недавних сообщениях. Это не просто заметки, а активируемый контекст.</p></div><button class="primary-button" id="new-lore">+ Новая запись</button></div>
       ${state.data.lore.length ? state.data.lore.map((entry) => `<article class="lore-row"><div><h3>${esc(entry.title)}</h3><div class="lore-keys">${entry.keys.map((key) => `#${esc(key)}`).join('  ') || 'Ключевые слова не заданы'} · приоритет ${entry.priority}${entry.enabled ? '' : ' · выключено'}</div><p>${esc(entry.content)}</p></div><div class="lore-row-actions"><button class="secondary-button" data-edit-lore="${esc(entry.id)}">Изменить</button></div></article>`).join('') : `<div class="empty-library"><strong>База знаний пуста</strong>Добавь локации, NPC, фракции, предметы и правила мира.</div>`}
@@ -1511,7 +1583,7 @@
         catch (error) { toast(error.message, 'error'); }
       });
       $('#delete-lore')?.addEventListener('click', async () => {
-        if (!await confirmInApp('Удалить запись', `Запись «${entry.title}» будет удалена из базы знаний.`)) return;
+        if (!await confirmDestructive('Удалить запись', `Запись «${entry.title}» будет удалена из базы знаний.`)) return;
         try {
           await api(`/api/lore/${entry.id}`, { method: 'DELETE' });
           closeModal(); await loadBootstrap(false); renderPage(); toast('Запись удалена.');
@@ -1521,7 +1593,7 @@
   }
 
   function renderPromptsPage() {
-    $('#inspector').style.display = 'none';
+    syncInspectorPanel();
     const prompts = [...state.data.prompts].sort((a,b) => a.order_index - b.order_index);
     $('#page-content').innerHTML = `<div class="page-wrap">
       <div class="page-title-row"><div><div class="page-kicker">СБОРКА ЗАПРОСА · ${state.currentMode === 'dnd' ? 'D&D' : 'ROLEPLAY'}</div><h1 class="page-title">Промты</h1><p class="page-description">Порядок блоков определяет структуру системного контекста. Настройки и промты хранятся отдельно для каждого режима. Переменные автоматически подставляют данные текущего персонажа, кампании и игрока.</p></div><div style="display:flex;gap:7px"><button class="secondary-button" id="reset-prompts">Сбросить порядок</button><button class="primary-button" id="add-prompt">+ Блок промта</button></div></div>
@@ -1589,7 +1661,7 @@
   }
 
   function renderApiPage() {
-    $('#inspector').style.display = 'none';
+    syncInspectorPanel();
     const providers = state.data.providers;
     if (!state.apiEditId && !state.apiDraft && providers.length) state.apiEditId = providers[0].id;
     let profile = providers.find((p) => p.id === state.apiEditId) || state.apiDraft;
@@ -1631,7 +1703,7 @@
     $('#test-api')?.addEventListener('click', testApiProfile);
     $('#fetch-models')?.addEventListener('click', fetchApiModels);
     $('#delete-api-profile')?.addEventListener('click', async () => {
-      if (!await confirmInApp('Удалить API-профиль', `Профиль «${profile.name}» будет удалён. Сохранённые в нём секреты тоже будут удалены.`)) return;
+      if (!await confirmDestructive('Удалить API-профиль', `Профиль «${profile.name}» будет удалён. Сохранённые в нём секреты тоже будут удалены.`)) return;
       try {
         await api(`/api/providers/${profile.id}`, { method: 'DELETE' });
         if (state.providerId === profile.id) state.providerId = '';
@@ -1727,13 +1799,21 @@
   }
 
   function renderSettingsPage() {
-    $('#inspector').style.display = 'none';
+    syncInspectorPanel();
     const s = state.data.settings;
     const makeModePanel = (mode, title, caption) => {
       const c = state.data.mode_settings?.[mode] || {};
       const providers = state.data.providers.filter(p => p.enabled);
       return `<section class="settings-panel mode-settings-panel"><div class="mode-panel-heading"><div><span class="mode-badge">${mode === 'dnd' ? 'D&D' : 'ROLEPLAY'}</span><h3>${title}</h3><p>${caption}</p></div></div><form class="form-grid mode-settings-form" data-mode-settings="${mode}">
         <div class="field full"><label>Провайдер по умолчанию</label><select name="provider_id"><option value="">Не назначен</option>${providers.map(p => `<option value="${esc(p.id)}" ${c.provider_id===p.id?'selected':''}>${esc(p.name)} · ${esc(p.model || 'модель не выбрана')}</option>`).join('')}</select></div>
+        ${mode === 'dnd' ? `
+        <div class="field"><label>Сложность кампании</label><select name="dnd_difficulty">
+          <option value="forgiving" ${(c.dnd_difficulty || 'standard') === 'forgiving' ? 'selected' : ''}>Щадящая</option>
+          <option value="standard" ${(c.dnd_difficulty || 'standard') === 'standard' ? 'selected' : ''}>Стандартная</option>
+          <option value="gritty" ${(c.dnd_difficulty || 'standard') === 'gritty' ? 'selected' : ''}>Суровая</option>
+        </select><span class="field-note">Влияет на рекомендации ведущему по СЛ и цене риска, а не подкручивает случайные результаты.</span></div>
+        <div class="field full check-row"><label><input type="checkbox" name="auto_dice_checks" ${c.auto_dice_checks !== false ? 'checked' : ''}> Автоматические проверки кубиком</label><span class="field-note">Мастер сам назначает проверку, характеристику, навык и СЛ. Ember бросает d20 на сервере и передаёт фактический результат модели.</span></div>
+        ` : ''}
         <div class="field range-field"><div class="range-head"><label>Temperature</label><output class="range-value" data-range-output="${mode}-temperature">${Number(c.temperature ?? (mode==='dnd' ? 0.72 : 0.95)).toFixed(2)}</output></div><input class="setting-range" data-range-input="${mode}-temperature" name="temperature" type="range" min="0" max="2" step="0.01" value="${esc(c.temperature ?? (mode==='dnd' ? 0.72 : 0.95))}"><div class="range-scale"><span>0</span><span>1</span><span>2</span></div></div>
         <div class="field range-field"><div class="range-head"><label>Top P</label><output class="range-value" data-range-output="${mode}-top_p">${Number(c.top_p ?? 0.95).toFixed(2)}</output></div><input class="setting-range" data-range-input="${mode}-top_p" name="top_p" type="range" min="0" max="1" step="0.01" value="${esc(c.top_p ?? 0.95)}"><div class="range-scale"><span>0</span><span>0.5</span><span>1</span></div></div>
         <div class="field"><label>Max output tokens</label><input name="max_tokens" type="number" min="64" max="32000" step="1" value="${esc(c.max_tokens ?? 1800)}"></div>
@@ -1756,6 +1836,19 @@
     };
     $('#page-content').innerHTML = `<div class="page-wrap">
       <div class="page-title-row"><div><div class="page-kicker">РАЗДЕЛЬНЫЕ ПРОФИЛИ РЕЖИМОВ</div><h1 class="page-title">Настройки ИИ</h1><p class="page-description">Roleplay и D&amp;D имеют независимые модели, параметры генерации, бюджеты контекста и настройки памяти. Переключение режима не перезаписывает другой профиль.</p></div></div>
+      <section class="settings-panel app-preferences-panel">
+        <div class="mode-panel-heading"><div><span class="mode-badge">ИНТЕРФЕЙС</span><h3>Параметры приложения</h3><p>Общие настройки Ember. Не влияют на персонажей, модели или содержимое кампаний.</p></div></div>
+        <form id="app-preferences-form" class="form-grid">
+          <div class="field"><label>Плотность интерфейса</label><select name="ui_density">
+            <option value="comfortable" ${s.ui_density !== 'compact' ? 'selected' : ''}>Обычная</option>
+            <option value="compact" ${s.ui_density === 'compact' ? 'selected' : ''}>Компактная</option>
+          </select><span class="field-note">Компактный режим уменьшает промежутки и высоту элементов.</span></div>
+          <div class="field full check-row"><label><input type="checkbox" name="ui_animations" ${s.ui_animations !== 'false' ? 'checked' : ''}> Анимации интерфейса</label><span class="field-note">Плавные переходы между разделами и небольшие состояния наведения. Системное ограничение движения браузера всё равно соблюдается.</span></div>
+          <div class="field full check-row"><label><input type="checkbox" name="context_panel_default" ${s.context_panel_default !== 'false' ? 'checked' : ''}> Показывать контекстную панель по умолчанию</label><span class="field-note">Кнопка панели также доступна в верхней панели сцены. Выбранное состояние запоминается.</span></div>
+          <div class="field full check-row"><label><input type="checkbox" name="confirm_before_delete" ${s.confirm_before_delete !== 'false' ? 'checked' : ''}> Подтверждать удаление</label><span class="field-note">Отключение убирает дополнительное подтверждение для удаления сцен, персонажей, миров и записей.</span></div>
+          <div class="field full"><button class="primary-button" type="submit">Сохранить параметры приложения</button></div>
+        </form>
+      </section>
       <section class="settings-panel global-persona"><h3>Общие сведения об игроке</h3><form id="persona-form" class="form-grid"><div class="field"><label>Имя игрока</label><input name="user_name" value="${esc(s.user_name || 'Игрок')}"></div><div class="field full"><label>Персона / краткое описание игрока</label><textarea name="user_persona" style="min-height:90px">${esc(s.user_persona || '')}</textarea></div><div class="field full"><button class="primary-button" type="submit">Сохранить</button></div></form></section>
       <section class="settings-panel translation-panel"><div class="mode-panel-heading"><div><span class="mode-badge">GOOGLE TRANSLATE</span><h3>Автоматический перевод ответов</h3><p>После генерации Ember переводит текст через веб-переводчик Google. Исходный текст остаётся доступен по кнопке «Показать оригинал».</p></div></div>
         <form id="translation-form" class="form-grid">
@@ -1769,6 +1862,9 @@
       <div class="mode-settings-grid">${makeModePanel('roleplay','Обычная ролевая игра','Более свободная подача, характеры, эмоции и длинные сцены.')}${makeModePanel('dnd','Dungeons & Dragons','Более сдержанная генерация, точность правил и игровое состояние.')}</div>
       <div class="api-warning" style="margin-top:15px"><strong>Как работает память.</strong> Полная история остаётся локально. В каждый запрос попадают системные инструкции, краткая сводка, закреплённые факты, несколько старых фрагментов, найденных по ключевым словам и ограниченное окно последних сообщений. Подсчёт контекста до запроса приблизительный; точные цифры берутся из usage API, когда провайдер их возвращает.</div>
     </div>`;
+    $('#app-preferences-form').addEventListener('submit', (event) => saveSettingsForm(event, [
+      'ui_density', 'ui_animations', 'context_panel_default', 'confirm_before_delete',
+    ]));
     $('#persona-form').addEventListener('submit', (event) => saveSettingsForm(event, ['user_name','user_persona']));
     $('#translation-form').addEventListener('submit', (event) => saveSettingsForm(event, ['translation_language','auto_translate']));
     $$('[data-range-input]').forEach((input) => input.addEventListener('input', () => {
@@ -1780,6 +1876,10 @@
       new FormData(form).forEach((value, key) => { values[key] = value; });
       values.auto_summary = $('input[name="auto_summary"]', form).checked;
       values.prompt_cache_enabled = $('input[name="prompt_cache_enabled"]', form).checked;
+      if (mode === 'dnd') {
+        values.auto_dice_checks = $('input[name="auto_dice_checks"]', form).checked;
+        values.dnd_difficulty = form.elements.namedItem('dnd_difficulty').value;
+      }
       try {
         values.advanced_params = JSON.parse(values.advanced_params || "{}");
         if (!values.advanced_params || typeof values.advanced_params !== "object" || Array.isArray(values.advanced_params)) throw new Error("Параметры генерации должны быть JSON-объектом.");
@@ -1796,12 +1896,21 @@
       const control = event.currentTarget.elements.namedItem(key);
       values[key] = control?.type === 'checkbox' ? String(control.checked) : form.get(key);
     });
-    try { state.data.settings = await api('/api/settings', { method: 'POST', body: JSON.stringify({ values }) }); toast('Настройки сохранены.'); }
-    catch (error) { toast(error.message, 'error'); }
+    try {
+      state.data.settings = await api('/api/settings', { method: 'POST', body: JSON.stringify({ values }) });
+      applyAppPreferences();
+      if (Object.prototype.hasOwnProperty.call(values, 'context_panel_default')) {
+        state.inspectorVisible = values.context_panel_default === true || values.context_panel_default === 'true';
+        syncInspectorPanel();
+      }
+      toast('Настройки сохранены.');
+    } catch (error) { toast(error.message, 'error'); }
   }
 
   async function loadBootstrap(render = true) {
     state.data = await api('/api/bootstrap');
+    applyAppPreferences();
+    state.inspectorVisible = state.data.settings?.context_panel_default !== 'false';
     state.data.prompts = state.data.prompts_by_mode?.[state.currentMode] || state.data.prompts || [];
     const modeDefault = state.data.mode_settings?.[state.currentMode]?.provider_id || '';
     if (!state.providerId || !state.data.providers.some((p) => p.id === state.providerId && p.enabled)) {
@@ -1824,6 +1933,8 @@
     else await createDefaultChat(mode);
     if (requestId !== state.modeSwitchRequest || state.currentMode !== mode) return;
     renderTopbar(); renderSidebar(); renderPage();
+    syncInspectorPanel();
+    animatePageTransition();
   }
 
   async function boot() {
@@ -1894,7 +2005,8 @@
   $('#scene-search').addEventListener('input', renderSidebar);
   $('#rail-refresh').addEventListener('click', async () => { await loadBootstrap(false); renderSidebar(); toast('Список обновлён.'); });
   $('#open-settings').addEventListener('click', () => setPage('settings'));
-  $('#inspector-close').addEventListener('click', () => { state.inspectorVisible = false; $('#inspector').style.display = 'none'; });
+  $('#inspector-close').addEventListener('click', () => setInspectorVisible(false));
+  $('#toggle-inspector').addEventListener('click', () => setInspectorVisible(!state.inspectorVisible));
 
   boot();
 })();

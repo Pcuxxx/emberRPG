@@ -53,6 +53,14 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
             dnd_cfg = json.loads(conn.execute("SELECT config_json FROM mode_settings WHERE mode='dnd'").fetchone()[0])
         self.assertNotEqual(rp["temperature"], dnd_cfg["temperature"])
         self.assertNotEqual(rp["recent_budget_tokens"], dnd_cfg["recent_budget_tokens"])
+        self.assertTrue(dnd_cfg["auto_dice_checks"])
+        self.assertEqual(dnd_cfg["dnd_difficulty"], "standard")
+        with database.db() as conn:
+            app_settings = {row["key"]: row["value"] for row in conn.execute("SELECT key,value FROM settings")}
+        self.assertEqual(app_settings["ui_animations"], "true")
+        self.assertEqual(app_settings["ui_density"], "comfortable")
+        self.assertEqual(app_settings["context_panel_default"], "true")
+        self.assertEqual(app_settings["confirm_before_delete"], "true")
 
     def test_prompt_seed_migration_adds_missing_defaults_without_overwriting_custom_text(self):
         with database.db() as conn:
@@ -132,9 +140,9 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
         self.assertIn("Ты — партнёр по совместной ролевой игре", roleplay["Ролевая игра · Основной рассказчик"])
         self.assertNotIn("You are a collaborative", roleplay["Ролевая игра · Основной рассказчик"])
         self.assertEqual(roleplay["Ролевая игра · Агентность игрока"], "My custom agency rules must stay untouched.")
-        self.assertIn("Ты — ведущий и нейтральный арбитр", dnd["D&D · Роль ведущего"])
+        self.assertIn("Ты — независимый ведущий", dnd["D&D · Роль ведущего"])
         self.assertNotIn("Ролевая игра · Взрослые темы и границы", roleplay)
-        self.assertEqual(version, "3")
+        self.assertEqual(version, "4")
 
     def test_default_system_prompt_bodies_use_russian_except_context_variables(self):
         for mode, prompts in (("roleplay", database.ROLEPLAY_PROMPTS), ("dnd", database.DND_PROMPTS)):
@@ -552,15 +560,15 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.8.3")
+        self.assertEqual(response.json()["version"], "0.9.0")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("RPG workspace", response.text)
-        self.assertIn("v0.8.3", response.text)
-        self.assertIn("/static/icon.svg?v=0.8.3", response.text)
-        self.assertIn("/static/styles.css?v=0.8.3", response.text)
+        self.assertIn("v0.9.0", response.text)
+        self.assertIn("/static/icon.svg?v=0.9.0", response.text)
+        self.assertIn("/static/styles.css?v=0.9.0", response.text)
 
     def test_chat_transcript_is_paginated_without_losing_older_messages(self):
         chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Long transcript"}).json()
@@ -873,6 +881,52 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         self.assertEqual(assistant["status"], "complete")
         self.assertEqual(assistant["content"], "Элан поднимает взгляд.")
 
+    def test_dnd_automatic_check_rolls_on_server_and_hides_internal_protocol(self):
+        provider = self.client.post("/api/providers", json={
+            "name": "D&D check mock", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
+            "model": "dnd-check-model", "auth_mode": "none", "stream_usage": False,
+        }).json()
+        self.client.post("/api/mode-settings/dnd", json={"values": {
+            "provider_id": provider["id"], "auto_summary": False, "auto_dice_checks": True,
+        }})
+        chat = self.client.post("/api/chats", json={"mode": "dnd", "title": "Auto-check"}).json()
+        marker = (
+            "[[EMBER_DND_CHECK]]\n"
+            '{"ability":"strength","skill":"Athletics","dc":15,"modifier":2,'
+            '"advantage":"normal","reason":"Разрыв между крышами","stakes":"Падение причинит урон"}\n'
+            "[[/EMBER_DND_CHECK]]"
+        )
+        calls = []
+
+        async def fake_stream(_provider, messages, _generation):
+            calls.append(messages)
+            if len(calls) == 1:
+                yield {"type": "delta", "text": marker}
+            else:
+                self.assertEqual(messages[-2]["role"], "assistant")
+                self.assertIn("проверка уже выполнена", messages[-1]["content"].lower())
+                yield {"type": "delta", "text": "Персонаж цепляется за край крыши и подтягивается наверх."}
+                yield {"type": "usage", "usage": {"input_tokens": 40, "output_tokens": 18, "total_tokens": 58}}
+
+        with patch("app.stream_completion_events", fake_stream), patch("dnd_engine.secrets.randbelow", return_value=19):
+            response = self.client.post(
+                f"/api/chats/{chat['id']}/send",
+                json={"message": "Я легко перепрыгиваю на соседнюю крышу и оказываюсь там."},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("EMBER_DND_CHECK", response.text)
+        self.assertIn("Проверка: Сила (Athletics)", response.text)
+        self.assertIn("22", response.text)
+        self.assertIn("Персонаж цепляется за край крыши", response.text)
+        self.assertNotIn("event: error", response.text)
+        saved = self.client.get(f"/api/chats/{chat['id']}").json()
+        assistant = [message for message in saved["messages"] if message["role"] == "assistant"][-1]
+        self.assertEqual(assistant["status"], "complete")
+        self.assertIn("Персонаж цепляется за край крыши", assistant["content"])
+        self.assertIn("**УСПЕХ**", assistant["content"])
+
     def test_http_request_log_includes_status_but_never_query_values(self):
         with self.assertLogs("ember", level="INFO") as captured:
             response = self.client.get("/api/health?private_query_should_not_be_logged=secret-value")
@@ -1082,6 +1136,36 @@ class ExtendedSettingsTests(TemporaryDatabaseCase):
             self.assertEqual(response.json()["recent_max_messages"], 42)
             self.assertEqual(response.json()["recall_max_messages"], 8)
             self.assertEqual(response.json()["summary_keep_recent"], 6)
+
+    def test_global_ui_and_dnd_settings_are_validated_and_persisted(self):
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            response = client.post("/api/settings", json={"values": {
+                "ui_density": "compact",
+                "ui_animations": False,
+                "context_panel_default": False,
+                "confirm_before_delete": False,
+            }})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["ui_density"], "compact")
+            self.assertEqual(response.json()["ui_animations"], "false")
+            self.assertEqual(response.json()["context_panel_default"], "false")
+            self.assertEqual(response.json()["confirm_before_delete"], "false")
+
+            dnd = client.post("/api/mode-settings/dnd", json={"values": {
+                "auto_dice_checks": False,
+                "dnd_difficulty": "gritty",
+            }})
+            self.assertEqual(dnd.status_code, 200)
+            self.assertFalse(dnd.json()["auto_dice_checks"])
+            self.assertEqual(dnd.json()["dnd_difficulty"], "gritty")
+
+            invalid = client.post("/api/mode-settings/dnd", json={"values": {
+                "dnd_difficulty": "impossible",
+            }})
+            self.assertEqual(invalid.status_code, 400)
+
+            invalid_density = client.post("/api/settings", json={"values": {"ui_density": "ultra"}})
+            self.assertEqual(invalid_density.status_code, 400)
 
     def test_unsafe_advanced_generation_envelope_fields_are_rejected(self):
         with TestClient(app, base_url="http://127.0.0.1") as client:
