@@ -1,3 +1,12 @@
+## 0.8.1 — 2026-12-30
+
+- Add heartbeat timestamps to generation leases through a versioned SQLite migration.
+- Renew active generation leases while their streaming response is alive.
+- Recover only orphaned or expired streams; fresh streams in another local Ember process are no longer interrupted during startup.
+- Reclaim an expired lease for the current scene before rejecting a new generation.
+- Add a periodic lease reaper and regression coverage for fresh-versus-stale generation recovery.
+- Bump application and cache-busting versions to 0.8.1.
+
 ## 0.8.0 — 2026-12-30
 
 ### Performance
