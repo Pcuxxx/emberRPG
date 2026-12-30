@@ -10,7 +10,7 @@ import database
 from context_builder import build_context, memory_snapshot, save_memory
 from providers import _normalize_usage, build_anthropic_payload
 from fastapi.testclient import TestClient
-from app import app, game_state_context, mark_interrupted_message
+from app import app, game_state_context, mark_interrupted_message, _bounded_summary_batch
 
 
 class TemporaryDatabaseCase(unittest.TestCase):
@@ -700,3 +700,24 @@ class Ember040WorldbuilderTests(TemporaryDatabaseCase):
         campaign_text = "\n".join(message["content"] for message in campaign_messages)
         for expected in ("Архипелаг после катастрофы", "Орден навигаторов", "Магия зависит от памяти", "Мрачное фэнтези"):
             self.assertIn(expected, campaign_text)
+
+class MemoryV2BatchTests(unittest.TestCase):
+    def test_batch_does_not_skip_messages_after_size_limit(self):
+        pending = [
+            {"id": "m1", "role": "user", "content": "A" * 1000},
+            {"id": "m2", "role": "assistant", "content": "B" * 1000},
+            {"id": "m3", "role": "user", "content": "C" * 5000},
+        ]
+        batch = _bounded_summary_batch(pending, max_chars=4000)
+        self.assertEqual([item["id"] for item in batch], ["m1", "m2"])
+        self.assertTrue(len(batch[0]["content"]) + len(batch[1]["content"]) < 4000)
+
+    def test_oversized_single_message_keeps_start_and_end(self):
+        long_text = "OPENING FACT. " + ("middle detail " * 5000) + "FINAL FACT."
+        batch = _bounded_summary_batch([{"id": "large", "role": "assistant", "content": long_text}])
+        self.assertEqual(len(batch), 1)
+        self.assertIn("OPENING FACT.", batch[0]["content"])
+        self.assertIn("FINAL FACT.", batch[0]["content"])
+        self.assertIn("middle omitted", batch[0]["content"])
+        self.assertLess(len(batch[0]["content"]), 36000)
+
