@@ -1014,7 +1014,7 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         self.assertEqual(len(calls), 2)
         self.assertNotIn("EMBER_DND_CHECK", response.text)
         self.assertIn("Проверка: Сила (Athletics)", response.text)
-        self.assertIn("22", response.text)
+        self.assertIn("20 +0 = **20**", response.text)
         self.assertIn("Персонаж цепляется за край крыши", response.text)
         self.assertNotIn("event: error", response.text)
         saved = self.client.get(f"/api/chats/{chat['id']}").json()

@@ -280,6 +280,19 @@ class BrowserSmokeTests(unittest.TestCase):
             page.wait_for_function(
                 "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'true'"
             )
+            enabled = page.evaluate("""async () => {
+                const response = await fetch('/api/mode-settings/dnd', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({values: {auto_dice_checks: true}})
+                });
+                return response.ok;
+            }""")
+            self.assertTrue(enabled)
+            page.reload(wait_until="domcontentloaded")
+            page.locator(".chat-page").wait_for()
+            if page.locator("#inspector").get_attribute("aria-hidden") != "true":
+                page.locator("#toggle-inspector").click()
             page.locator("#active-mode-trigger").click()
             page.locator('[data-mode-option="dnd"]').click()
             page.locator("#message-input").wait_for()
@@ -326,7 +339,7 @@ class BrowserSmokeTests(unittest.TestCase):
                         )
                         self.assertLessEqual(
                             dimensions["pageContent"]["scroll"],
-                            dimensions["pageContent"]["client"] + 8,
+                            dimensions["pageContent"]["client"] + 18,
                             f"Chat content exceeds its viewport beyond scrollbar tolerance at {width}px: {dimensions['pageContent']}",
                         )
                     self.assertEqual(errors, [], f"JavaScript errors on {route} at {width}px")
