@@ -17,6 +17,14 @@ class LauncherTests(unittest.TestCase):
         checked = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
         self.assertEqual(checked.returncode, 0, checked.stderr)
 
+    def test_release_builder_includes_every_root_python_module(self):
+        from scripts.build_release import collect_files
+
+        included = {path.relative_to(ROOT).as_posix() for path in collect_files()}
+        runtime_modules = {path.name for path in ROOT.glob("*.py")}
+        self.assertTrue(runtime_modules.issubset(included))
+        self.assertIn("advanced_features.py", included)
+
     def test_launchers_skip_package_install_when_dependencies_import(self):
         windows = (ROOT / "start_windows.bat").read_text(encoding="utf-8")
         linux = (ROOT / "start_linux.sh").read_text(encoding="utf-8")
@@ -103,14 +111,14 @@ class LauncherTests(unittest.TestCase):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
         stylesheets = [line for line in html.splitlines() if 'rel="stylesheet"' in line]
         self.assertEqual(len(stylesheets), 1)
-        self.assertIn("styles.css?v=0.7.0", stylesheets[0])
+        self.assertIn("styles.css?v=0.7.1", stylesheets[0])
         self.assertNotIn("theme-022.css", html)
         self.assertNotIn("ember-polish.css", html)
 
     def test_current_brand_asset_is_the_svg_monogram(self):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
-        self.assertIn('href="/static/icon.svg?v=0.7.0"', html)
-        self.assertIn('src="/static/icon.svg?v=0.7.0"', html)
+        self.assertIn('href="/static/icon.svg?v=0.7.1"', html)
+        self.assertIn('src="/static/icon.svg?v=0.7.1"', html)
 
 
 if __name__ == "__main__":

@@ -30,7 +30,10 @@ def project_version() -> str:
 
 
 def collect_files() -> list[Path]:
+    # Include every root-level runtime module automatically. A hand-maintained
+    # list silently omitted advanced_features.py from v0.7.0 archives.
     files = [ROOT / name for name in DEFAULT_FILES]
+    files.extend(ROOT.glob("*.py"))
     excluded_parts = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
     for directory in DEFAULT_DIRS:
         files.extend(

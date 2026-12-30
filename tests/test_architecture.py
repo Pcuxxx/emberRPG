@@ -118,6 +118,36 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
         self.assertGreaterEqual(metrics["retrieved_messages"], 1)
         self.assertLess(metrics["recent_messages"], len(messages))
 
+    def test_fts_backfill_migrates_existing_messages_once(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        message_id = database.new_id()
+        with database.db() as conn:
+            conn.execute("DELETE FROM settings WHERE key='messages_fts_backfill_v1'")
+            conn.execute("DROP TRIGGER IF EXISTS messages_fts_ai")
+            conn.execute("DROP TRIGGER IF EXISTS messages_fts_au")
+            conn.execute("DROP TRIGGER IF EXISTS messages_fts_ad")
+            conn.execute("DELETE FROM messages_fts")
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Legacy FTS", "roleplay", now, now),
+            )
+            conn.execute(
+                "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                (message_id, chat_id, "user", "A legacy silver key detail.", "complete", now),
+            )
+
+        database.init_db()
+        with database.db() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0], 1)
+            marker = conn.execute(
+                "SELECT value FROM settings WHERE key='messages_fts_backfill_v1'"
+            ).fetchone()
+            self.assertEqual(marker["value"], "1")
+        database.init_db()
+        with database.db() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0], 1)
+
     def test_full_history_is_kept_locally_and_summary_cursor_is_used(self):
         now = database.utc_now()
         chat_id = database.new_id()
@@ -199,15 +229,54 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.7.0")
+        self.assertEqual(response.json()["version"], "0.7.1")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("RPG workspace", response.text)
-        self.assertIn("v0.7.0", response.text)
-        self.assertIn("/static/icon.svg?v=0.7.0", response.text)
-        self.assertIn("/static/styles.css?v=0.7.0", response.text)
+        self.assertIn("v0.7.1", response.text)
+        self.assertIn("/static/icon.svg?v=0.7.1", response.text)
+        self.assertIn("/static/styles.css?v=0.7.1", response.text)
+
+    def test_chat_transcript_is_paginated_without_losing_older_messages(self):
+        chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Long transcript"}).json()
+        rows = []
+        ids = []
+        for index in range(125):
+            message_id = database.new_id()
+            ids.append(message_id)
+            stamp = f"2026-01-01T00:{index // 60:02d}:{index % 60:02d}+00:00"
+            rows.append((
+                message_id, chat["id"], "user" if index % 2 == 0 else "assistant",
+                f"message-{index:03d}", "complete", stamp,
+            ))
+        with database.db() as conn:
+            conn.executemany(
+                "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                rows,
+            )
+
+        first = self.client.get(f"/api/chats/{chat['id']}")
+        self.assertEqual(first.status_code, 200)
+        page = first.json()
+        self.assertEqual(len(page["messages"]), 100)
+        self.assertTrue(page["has_more_messages"])
+        self.assertEqual(page["messages"][0]["id"], ids[25])
+        self.assertEqual(page["messages"][-1]["id"], ids[124])
+        self.assertEqual(page["messages"][0]["content"], "message-025")
+
+        older = self.client.get(
+            f"/api/chats/{chat['id']}/messages",
+            params={"before": page["oldest_message_id"], "limit": 100},
+        )
+        self.assertEqual(older.status_code, 200)
+        older_page = older.json()
+        self.assertEqual(len(older_page["messages"]), 25)
+        self.assertFalse(older_page["has_more_messages"])
+        self.assertEqual(older_page["messages"][0]["id"], ids[0])
+        self.assertEqual(older_page["messages"][-1]["id"], ids[24])
+        self.assertEqual(older_page["messages"][-1]["content"], "message-024")
 
     def test_roleplay_and_dnd_chats_use_separate_modes(self):
         roleplay = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Scene"})
