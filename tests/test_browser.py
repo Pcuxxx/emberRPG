@@ -292,7 +292,9 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertGreaterEqual(before["gridDuration"], 0.3, f"Workspace grid must animate when UI motion is enabled: {before}")
             self.assertGreaterEqual(before["panelDuration"], 0.3, f"Context panel must animate when UI motion is enabled: {before}")
 
-            page.locator("#toggle-inspector").click()
+            with page.expect_response(lambda response: response.url.endswith("/api/settings") and response.request.method == "POST") as hide_response:
+                page.locator("#toggle-inspector").click()
+            self.assertTrue(hide_response.value.ok)
             page.wait_for_function(
                 "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'true'"
             )
@@ -328,7 +330,9 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertEqual(page.locator("#chat-context-button").inner_text(), "Показать контекст")
             self.assertEqual(page.locator("#toggle-inspector").get_attribute("aria-label"), "Показать контекст сцены")
 
-            page.locator("#inspector-reopen").click()
+            with page.expect_response(lambda response: response.url.endswith("/api/settings") and response.request.method == "POST") as show_response:
+                page.locator("#inspector-reopen").click()
+            self.assertTrue(show_response.value.ok)
             page.wait_for_function(
                 "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'false'"
             )
@@ -348,18 +352,23 @@ class BrowserSmokeTests(unittest.TestCase):
             page.locator(".chat-page").wait_for()
             toggle = page.locator("#toggle-inspector")
             self.assertTrue(toggle.is_visible())
-            toggle.click()
+            with page.expect_response(lambda response: response.url.endswith("/api/settings") and response.request.method == "POST") as mobile_hide_response:
+                toggle.click()
+            self.assertTrue(mobile_hide_response.value.ok)
             page.wait_for_function(
                 "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'true'"
             )
             reopen = page.locator("#inspector-reopen")
             reopen.wait_for(state="visible")
+            page.wait_for_timeout(350)
             bounds = reopen.bounding_box()
             self.assertIsNotNone(bounds)
             self.assertGreaterEqual(bounds["x"], 0)
             self.assertLessEqual(bounds["x"] + bounds["width"], 390)
             self.assertTrue(page.locator(".context-toggle-label").is_visible())
-            toggle.click()
+            with page.expect_response(lambda response: response.url.endswith("/api/settings") and response.request.method == "POST") as mobile_show_response:
+                toggle.click()
+            self.assertTrue(mobile_show_response.value.ok)
             page.wait_for_function(
                 "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'false'"
             )
