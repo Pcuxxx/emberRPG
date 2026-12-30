@@ -42,6 +42,18 @@ class LauncherTests(unittest.TestCase):
         )
         self.assertEqual(bad, [])
 
+    def test_api_profile_save_uses_html_form_for_checkbox_and_blocks_duplicate_submit(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        handler = source.split("async function saveApiProfile(event) {", 1)[1].split(
+            "\n  async function testApiProfile", 1
+        )[0]
+        self.assertIn("const formElement = event.currentTarget;", handler)
+        self.assertIn("const formData = new FormData(formElement);", handler)
+        self.assertIn("payload.stream_usage = formElement.querySelector(", handler)
+        self.assertNotIn("form.querySelector(", handler)
+        self.assertIn("formElement.dataset.saving === 'true'", handler)
+        self.assertIn("submitButton.disabled = true;", handler)
+
     def test_new_api_draft_is_not_overwritten_by_first_saved_profile(self):
         source = (ROOT / "static/app.js").read_text(encoding="utf-8")
         self.assertIn("if (!state.apiEditId && !state.apiDraft && providers.length)", source)
