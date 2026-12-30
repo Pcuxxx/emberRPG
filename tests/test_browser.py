@@ -350,5 +350,59 @@ class BrowserSmokeTests(unittest.TestCase):
                     page.close()
 
 
+    def test_main_controls_stay_inside_columns_and_compact_navigation_keeps_labels(self):
+        for width in (1440, 1024, 768, 390):
+            page, errors = self.new_page(width, 850)
+            try:
+                page.goto(self.base_url, wait_until="domcontentloaded")
+                page.locator(".chat-page").wait_for()
+                bounds = page.evaluate("""() => {
+                    const rect = (selector) => {
+                        const node = document.querySelector(selector);
+                        if (!node) return null;
+                        const box = node.getBoundingClientRect();
+                        return {left: box.left, right: box.right, width: box.width};
+                    };
+                    return {
+                        viewport: document.documentElement.clientWidth,
+                        sidebar: rect(".sidebar"),
+                        newScene: rect("#new-scene"),
+                        main: rect(".main-area"),
+                        topbarActions: rect(".topbar-actions"),
+                        composer: rect(".composer-inner"),
+                        messageInput: rect("#message-input")
+                    };
+                }""")
+                self.assertIsNotNone(bounds["sidebar"])
+                self.assertLessEqual(
+                    bounds["newScene"]["right"],
+                    bounds["sidebar"]["right"] + 1,
+                    f"New-scene button escapes its sidebar at {width}px: {bounds}",
+                )
+                self.assertLessEqual(
+                    bounds["topbarActions"]["right"],
+                    bounds["main"]["right"] + 1,
+                    f"Topbar actions escape the main column at {width}px: {bounds}",
+                )
+                self.assertLessEqual(
+                    bounds["messageInput"]["right"],
+                    bounds["composer"]["right"] + 1,
+                    f"Composer input escapes its frame at {width}px: {bounds}",
+                )
+                self.assertEqual(errors, [], f"JavaScript errors at {width}px")
+            finally:
+                page.close()
+
+        page, errors = self.new_page(390, 844)
+        try:
+            page.goto(f"{self.base_url}/advanced", wait_until="domcontentloaded")
+            label = page.locator('.side-item[data-view="overview"] span:not(.side-symbol):not(.side-badge)')
+            label.wait_for()
+            self.assertTrue(label.is_visible(), "Compact navigation should retain readable labels.")
+            self.assertEqual(errors, [])
+        finally:
+            page.close()
+
+
 if __name__ == "__main__":
     unittest.main()

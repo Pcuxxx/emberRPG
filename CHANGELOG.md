@@ -1,3 +1,12 @@
+## 0.9.2 — 2026-12-31
+
+- Apply consistent border-box sizing across the main workspace so full-width buttons, fields and text areas stay inside their columns.
+- Improve chat rendering for long links, code blocks, tables and imported content without forcing the whole page wider.
+- Refine the main workspace surfaces, card states, modal sizing and safe-area-aware notifications.
+- Keep labels visible in the compact campaign navigation and make the menu horizontally scrollable on narrow screens.
+- Refresh the static asset cache keys and correct the advanced workspace version label.
+- Add browser regression coverage for column bounds and compact navigation.
+
 ## 0.9.1 — 2026-12-31
 
 - Strengthen D&D adjudication: player declarations are treated as attempts, not established outcomes; add a concrete resolution order for impossible, trivial and risky actions.

@@ -296,3 +296,62 @@ tr:last-child td { border-bottom: 0; }
   .tool-directory-count { align-self:flex-start; }
   .tool-directory-grid { grid-template-columns:1fr; }
 }
+
+
+/* Layout resilience and a clearer compact navigation. */
+.main-panel > *, .main-panel :is(.panel, .grid, .list, .form-grid) { min-width: 0; }
+.page-heading > *, .panel-head > *, .list-item-head > * { min-width: 0; }
+.page-heading h1, .page-description, .panel-subtitle, .quick-row strong,
+.list-item p, .lore-row p, .proposal-value, .tool-directory-copy > span {
+  overflow-wrap: anywhere;
+}
+.panel, .stat-box, .list-item, .proposal, .tool-directory,
+.tool-directory-card, .file-drop, .gallery-item {
+  border-radius: 8px;
+}
+.panel {
+  background: linear-gradient(145deg, rgba(255,255,255,.016), transparent 55%), var(--panel);
+}
+.tool-directory-card {
+  border-color: #303d32;
+  background: linear-gradient(145deg, rgba(255,255,255,.014), transparent 62%), #19201b;
+}
+.tool-directory-card:hover:not(:disabled) {
+  border-color: #657660;
+  background: linear-gradient(145deg, rgba(194,141,96,.055), transparent 62%), #202a21;
+}
+.table-wrap { max-width: 100%; overscroll-behavior-x: contain; }
+.code-area, .context-output { max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
+.file-drop input { display: block; width: min(100%, 420px); }
+@media (max-width: 680px) {
+  .side-nav {
+    justify-content: flex-start;
+    gap: 5px;
+    scrollbar-width: thin;
+    scrollbar-color: #465547 transparent;
+  }
+  .side-item {
+    width: auto;
+    min-height: 36px;
+    flex: 0 0 auto;
+    gap: 7px;
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+  .side-item span:not(.side-symbol):not(.side-badge) {
+    display: inline;
+    font-size: 10px;
+  }
+  .side-symbol { width: auto; flex: 0 0 auto; font-size: 14px; }
+  .main-panel { padding: 20px 12px 36px; }
+  .panel { padding: 13px; }
+  .panel-head { align-items: flex-start; flex-wrap: wrap; }
+  .list-item-head { align-items: flex-start; flex-wrap: wrap; }
+}
+@media (max-width: 420px) {
+  .topbar { padding: 10px 12px; gap: 8px; }
+  .topbar-center { align-items: stretch; flex-direction: column; gap: 5px; }
+  .topbar-center select { width: 100%; min-width: 0; }
+  .top-actions { width: 100%; justify-content: space-between; gap: 10px; }
+  .tool-directory { padding: 12px; }
+}

@@ -1,4 +1,4 @@
-/* Ember 0.4.2 — one restrained workspace theme */
+/* Ember 0.9.2 — one restrained workspace theme */
 :root {
   color-scheme: dark;
   --bg: #141815;
@@ -26,6 +26,7 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+*, *::before, *::after { box-sizing: border-box; }
 html, body { height: 100%; min-width: 320px; margin: 0; background: var(--bg); color: var(--text); }
 html[data-chat-size="small"] { --chat-text-size: 12px; }
 html[data-chat-size="normal"] { --chat-text-size: 13px; }
@@ -1120,4 +1121,99 @@ html[data-animations="off"] *, html[data-animations="off"] *::before, html[data-
   .connection-select-wrap { flex:0 1 auto; }
   .connection-select-wrap select { max-width:100%; }
   .context-toggle { width:28px; height:28px; flex-basis:28px; padding:5px; }
+}
+
+
+/* UI refinement: consistent surfaces and resilient long content. */
+.main-area {
+  background:
+    radial-gradient(ellipse at 50% -18%, rgba(116, 139, 105, .055), transparent 52%),
+    #141915;
+}
+.topbar {
+  background: linear-gradient(180deg, #1b231d 0%, #171d18 100%);
+}
+.sidebar, .library-rail, .inspector {
+  background-color: #181f19;
+}
+.nav-item, .icon-button, .subtle-button, .secondary-button, .primary-button,
+.danger-button, .tool-button, .api-profile, .entity-card {
+  transition-timing-function: ease;
+}
+.nav-item { border-radius: 6px; }
+.nav-item.active { background: linear-gradient(90deg, rgba(189,135,88,.10), transparent 82%), #252e26; }
+.icon-button, .subtle-button, .secondary-button, .primary-button, .danger-button { border-radius: 6px; }
+.entity-card, .api-list-panel, .form-panel, .settings-panel, .prompt-card {
+  border-radius: 8px;
+}
+.entity-card {
+  background: linear-gradient(145deg, rgba(255,255,255,.018), transparent 58%), #1a211b;
+}
+.entity-card:hover {
+  border-color: #64765f;
+  background: linear-gradient(145deg, rgba(189,135,88,.055), transparent 62%), #1e271f;
+}
+.message, .message > div, .message-text, .page-title-row, .page-title-row > * {
+  min-width: 0;
+}
+.message-text a, .message-text li, .entity-card h3, .page-title,
+.page-description, .field-note, .api-message, .toast {
+  overflow-wrap: anywhere;
+}
+.message-text pre {
+  max-width: 100%;
+  margin: 11px 0;
+  padding: 12px 13px;
+  overflow: auto;
+  border: 1px solid #303c32;
+  border-radius: 6px;
+  color: #d9e3d6;
+  background: #111713;
+  font: 11px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre;
+  overscroll-behavior-x: contain;
+}
+.message-text pre code {
+  padding: 0;
+  color: inherit;
+  background: transparent;
+}
+.message-text table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  overscroll-behavior-x: contain;
+}
+.message-text th, .message-text td { padding: 7px 9px; border-bottom: 1px solid #344035; }
+.message-text img, .page-content img { max-width: 100%; height: auto; }
+.page-content :is(input, select, textarea), .modal :is(input, select, textarea) {
+  max-width: 100%;
+}
+.modal {
+  width: min(740px, 100%);
+  max-height: min(92dvh, 900px);
+  border-radius: 9px;
+}
+.modal-body { overflow-wrap: anywhere; }
+.toast-stack {
+  width: min(380px, calc(100vw - 24px));
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+}
+.toast { min-width: 0; max-width: 100%; }
+@media (max-width: 820px) {
+  .chat-heading { align-items: flex-start; }
+  .chat-heading > div:first-child { min-width: 0; }
+  .chat-heading h1 { overflow-wrap: anywhere; }
+  .chat-heading-actions { flex: 0 0 auto; }
+}
+@media (max-width: 560px) {
+  .topbar { gap: 6px; }
+  .message-stream { padding-left: 12px; padding-right: 12px; }
+  .modal-backdrop { padding: 8px; }
+  .modal { width: 100%; max-height: calc(100dvh - 16px); }
+  .modal-body { max-height: calc(100dvh - 76px); }
+  .toast-stack { width: calc(100vw - 24px); }
 }
