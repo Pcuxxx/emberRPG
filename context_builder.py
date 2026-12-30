@@ -117,6 +117,7 @@ def build_context(
     current_message: str,
     global_settings: dict[str, str],
     mode_settings: dict[str, Any],
+    extra_context: str = "",
 ) -> tuple[list[dict[str, str]], dict[str, Any]]:
     with db() as conn:
         prompt_rows = conn.execute(
@@ -272,6 +273,8 @@ def build_context(
         lore_used += cost
     if lore_parts:
         messages.append({"role": "system", "content": "ACTIVE LOREBOOK ENTRIES:\n" + "\n\n".join(lore_parts)})
+    if extra_context.strip():
+        messages.append({"role": "system", "content": extra_context.strip()})
     messages.extend(recent)
 
     context_budget = max(2000, int(mode_settings.get("context_budget_tokens", 20000) or 20000))

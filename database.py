@@ -387,6 +387,64 @@ def init_db() -> None:
                 PRIMARY KEY(provider_id, model_id),
                 FOREIGN KEY(provider_id) REFERENCES providers(id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS game_states (
+                chat_id TEXT PRIMARY KEY,
+                location TEXT NOT NULL DEFAULT '',
+                time_label TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(chat_id) REFERENCES chats(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS game_stats (
+                id TEXT PRIMARY KEY,
+                chat_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                value TEXT NOT NULL DEFAULT '',
+                category TEXT NOT NULL DEFAULT 'Общее',
+                unit TEXT NOT NULL DEFAULT '',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(chat_id) REFERENCES chats(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_game_stats_chat_sort ON game_stats(chat_id, sort_order, created_at);
+            CREATE TABLE IF NOT EXISTS inventory_items (
+                id TEXT PRIMARY KEY,
+                chat_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                quantity INTEGER NOT NULL DEFAULT 1,
+                item_type TEXT NOT NULL DEFAULT 'misc',
+                description TEXT NOT NULL DEFAULT '',
+                equipped INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(chat_id) REFERENCES chats(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_inventory_chat_sort ON inventory_items(chat_id, sort_order, created_at);
+            CREATE TABLE IF NOT EXISTS game_relationships (
+                id TEXT PRIMARY KEY,
+                chat_id TEXT NOT NULL,
+                target_name TEXT NOT NULL,
+                relation TEXT NOT NULL DEFAULT '',
+                score INTEGER NOT NULL DEFAULT 0,
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(chat_id) REFERENCES chats(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_relationships_chat_name ON game_relationships(chat_id, target_name);
+            CREATE TABLE IF NOT EXISTS game_events (
+                id TEXT PRIMARY KEY,
+                chat_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                details TEXT NOT NULL DEFAULT '',
+                event_type TEXT NOT NULL DEFAULT 'event',
+                occurred_at TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(chat_id) REFERENCES chats(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_game_events_chat_time ON game_events(chat_id, occurred_at, created_at);
             """
         )
 

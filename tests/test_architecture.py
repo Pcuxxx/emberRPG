@@ -199,15 +199,15 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.4.3")
+        self.assertEqual(response.json()["version"], "0.5.0")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("RPG workspace", response.text)
-        self.assertIn("v0.4.3", response.text)
-        self.assertIn("/static/icon.svg?v=0.4.3", response.text)
-        self.assertIn("/static/styles.css?v=0.4.3", response.text)
+        self.assertIn("v0.5.0", response.text)
+        self.assertIn("/static/icon.svg?v=0.5.0", response.text)
+        self.assertIn("/static/styles.css?v=0.5.0", response.text)
 
     def test_roleplay_and_dnd_chats_use_separate_modes(self):
         roleplay = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Scene"})
@@ -223,6 +223,127 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         settings = self.client.get("/api/mode-settings").json()
         self.assertEqual(settings["roleplay"]["temperature"], 1.1)
         self.assertEqual(settings["dnd"]["temperature"], 0.5)
+
+    def test_game_state_is_scene_scoped_and_supports_all_record_types(self):
+        first = self.client.post("/api/chats", json={"mode": "roleplay", "title": "First scene"}).json()
+        second = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Second scene"}).json()
+
+        empty = self.client.get(f"/api/chats/{first['id']}/state")
+        self.assertEqual(empty.status_code, 200)
+        self.assertEqual(empty.json()["stats"], [])
+        self.assertEqual(empty.json()["inventory"], [])
+        self.assertEqual(empty.json()["relationships"], [])
+        self.assertEqual(empty.json()["events"], [])
+
+        saved = self.client.put(f"/api/chats/{first['id']}/state", json={
+            "location": "Серебряный маяк", "time_label": "14-й день осени, ночь",
+            "notes": "Мира держит ключ от нижнего этажа.",
+        })
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json()["state"]["location"], "Серебряный маяк")
+
+        stat = self.client.post(f"/api/chats/{first['id']}/state/stats", json={
+            "name": "HP", "value": "24 / 30", "category": "Ресурсы", "unit": "очков",
+        })
+        self.assertEqual(stat.status_code, 200)
+        stat_id = stat.json()["stats"][0]["id"]
+        changed_stat = self.client.put(f"/api/chats/{first['id']}/state/stats/{stat_id}", json={
+            "name": "HP", "value": "18 / 30", "category": "Ресурсы", "unit": "очков",
+        })
+        self.assertEqual(changed_stat.json()["stats"][0]["value"], "18 / 30")
+
+        inventory = self.client.post(f"/api/chats/{first['id']}/state/inventory", json={
+            "name": "Латунный ключ", "quantity": 2, "item_type": "quest",
+            "description": "Открывает нижний этаж маяка.", "equipped": True,
+        })
+        self.assertEqual(inventory.status_code, 200)
+        self.assertEqual(inventory.json()["inventory"][0]["quantity"], 2)
+        self.assertTrue(inventory.json()["inventory"][0]["equipped"])
+        item_id = inventory.json()["inventory"][0]["id"]
+        changed_inventory = self.client.put(f"/api/chats/{first['id']}/state/inventory/{item_id}", json={
+            "name": "Латунный ключ", "quantity": 1, "item_type": "quest",
+            "description": "Сохранён в кармане.", "equipped": False,
+        })
+        self.assertEqual(changed_inventory.json()["inventory"][0]["quantity"], 1)
+        self.assertFalse(changed_inventory.json()["inventory"][0]["equipped"])
+
+        relationships = self.client.post(f"/api/chats/{first['id']}/state/relationships", json={
+            "target_name": "Мира", "relation": "Союзница", "score": 65, "notes": "Доверяет игроку.",
+        })
+        self.assertEqual(relationships.status_code, 200)
+        self.assertEqual(relationships.json()["relationships"][0]["score"], 65)
+        relationship_id = relationships.json()["relationships"][0]["id"]
+        changed_relationship = self.client.put(f"/api/chats/{first['id']}/state/relationships/{relationship_id}", json={
+            "target_name": "Мира", "relation": "Союзница", "score": 80, "notes": "Выполнила обещание.",
+        })
+        self.assertEqual(changed_relationship.json()["relationships"][0]["score"], 80)
+
+        events = self.client.post(f"/api/chats/{first['id']}/state/events", json={
+            "title": "Найден латунный ключ", "details": "Ключ был спрятан под компасом.",
+            "event_type": "clue", "occurred_at": "14-й день осени",
+        })
+        self.assertEqual(events.status_code, 200)
+        self.assertEqual(events.json()["events"][0]["event_type"], "clue")
+        event_id = events.json()["events"][0]["id"]
+        changed_event = self.client.put(f"/api/chats/{first['id']}/state/events/{event_id}", json={
+            "title": "Ключ опознан", "details": "Ключ подходит к двери архива.",
+            "event_type": "milestone", "occurred_at": "Глава 4",
+        })
+        self.assertEqual(changed_event.json()["events"][0]["title"], "Ключ опознан")
+        deleted_relationship = self.client.delete(f"/api/chats/{first['id']}/state/relationships/{relationship_id}")
+        self.assertEqual(deleted_relationship.status_code, 200)
+        self.assertEqual(self.client.get(f"/api/chats/{first['id']}/state").json()["relationships"], [])
+
+        isolated = self.client.get(f"/api/chats/{second['id']}/state").json()
+        self.assertEqual(isolated["state"]["location"], "")
+        self.assertEqual(isolated["stats"], [])
+        self.assertEqual(isolated["inventory"], [])
+        self.assertEqual(isolated["relationships"], [])
+        self.assertEqual(isolated["events"], [])
+
+        cross_scene_update = self.client.put(
+            f"/api/chats/{second['id']}/state/stats/{stat_id}",
+            json={"name": "HP", "value": "1", "category": "Ресурсы", "unit": ""},
+        )
+        self.assertEqual(cross_scene_update.status_code, 404)
+
+    def test_game_state_is_injected_into_the_model_context(self):
+        provider = self.client.post("/api/providers", json={
+            "name": "State context mock", "protocol": "openai",
+            "base_url": "http://127.0.0.1:9999/v1", "model": "mock-model",
+            "auth_mode": "none", "stream_usage": False,
+        }).json()
+        self.client.post("/api/mode-settings/roleplay", json={"values": {
+            "provider_id": provider["id"], "auto_summary": False,
+        }})
+        chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "State context"}).json()
+        self.client.put(f"/api/chats/{chat['id']}/state", json={
+            "location": "Башня у реки", "time_label": "Полночь", "notes": "Дверь заперта.",
+        })
+        self.client.post(f"/api/chats/{chat['id']}/state/stats", json={
+            "name": "HP", "value": "12 / 20", "category": "Ресурсы",
+        })
+        captured = {}
+
+        async def fake_stream(_provider, messages, _generation):
+            captured["messages"] = messages
+            yield {"type": "delta", "text": "The tower is silent."}
+
+        with patch("app.stream_completion_events", fake_stream):
+            response = self.client.post(
+                f"/api/chats/{chat['id']}/send",
+                json={"message": "Что я вижу?"},
+            )
+        self.assertEqual(response.status_code, 200)
+        state_messages = [
+            message for message in captured["messages"]
+            if message["role"] == "system" and "КАНОНИЧЕСКОЕ ИГРОВОЕ СОСТОЯНИЕ" in message["content"]
+        ]
+        self.assertEqual(len(state_messages), 1)
+        self.assertIn("Башня у реки", state_messages[0]["content"])
+        self.assertIn('"name":"HP"', state_messages[0]["content"])
+        self.assertIn('"value":"12 / 20"', state_messages[0]["content"])
+        self.assertIn("Дверь заперта.", state_messages[0]["content"])
 
     def test_secret_like_custom_header_cannot_be_saved_in_plaintext(self):
         response = self.client.post("/api/providers", json={
@@ -255,6 +376,17 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         self.assertIn("Я открываю старую дверь.", response.text)
         self.assertIn("The door opens.", response.text)
         self.assertIn("Дверь открывается.", response.text)
+        self.client.put(f"/api/chats/{chat['id']}/state", json={
+            "location": "Старый мост", "time_label": "Перед рассветом", "notes": "Туман густой.",
+        })
+        self.client.post(f"/api/chats/{chat['id']}/state/events", json={
+            "title": "Открыта дверь", "details": "За дверью был архив.",
+            "event_type": "event", "occurred_at": "Глава 3",
+        })
+        exported_with_state = self.client.get(f"/api/chats/{chat['id']}/export")
+        self.assertIn("## Игровое состояние", exported_with_state.text)
+        self.assertIn("Старый мост", exported_with_state.text)
+        self.assertIn("Открыта дверь", exported_with_state.text)
         missing = self.client.get("/api/chats/missing-scene/export")
         self.assertEqual(missing.status_code, 404)
 
