@@ -151,9 +151,10 @@ class BrowserSmokeTests(unittest.TestCase):
             page.locator(".toast").filter(has_text="API-профиль сохранён.").wait_for()
             saved_profiles = page.evaluate(
                 """async () => {
-                    const response = await fetch('/api/providers');
-                    if (!response.ok) throw new Error('Provider list returned HTTP ' + response.status);
-                    return await response.json();
+                    const response = await fetch('/api/bootstrap');
+                    if (!response.ok) throw new Error('Bootstrap returned HTTP ' + response.status);
+                    const data = await response.json();
+                    return data.providers || [];
                 }"""
             )
             saved = next((item for item in saved_profiles if item["name"] == profile_name), None)
