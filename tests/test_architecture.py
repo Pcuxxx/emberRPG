@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+import advanced_features
 import database
-from context_builder import build_context, memory_snapshot, save_memory
-from providers import _normalize_usage, build_anthropic_payload
+import providers
+from context_builder import build_context, memory_snapshot, messages_to_summarize, save_memory
+from generation_manager import claim_generation, recover_stale_generations, release_generation
+from migrations import backup_before_migrations
+from providers import ProviderHTTPError, _normalize_usage, build_anthropic_payload
 from fastapi.testclient import TestClient
 from app import app, game_state_context, mark_interrupted_message, _bounded_summary_batch
 
@@ -19,9 +24,12 @@ class TemporaryDatabaseCase(unittest.TestCase):
         self.db_path = Path(self.temp.name) / "test.sqlite3"
         self.db_patch = patch.object(database, "DB_PATH", self.db_path)
         self.db_patch.start()
+        self.advanced_db_patch = patch.object(advanced_features, "DB_PATH", self.db_path)
+        self.advanced_db_patch.start()
         database.init_db()
 
     def tearDown(self):
+        self.advanced_db_patch.stop()
         self.db_patch.stop()
         self.temp.cleanup()
 
@@ -133,6 +141,159 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
                 if "Контекст" in prompt["name"]:
                     continue
                 self.assertRegex(prompt["content"], r"[А-Яа-яЁё]", prompt["name"])
+
+    def test_schema_migrations_are_versioned_and_idempotent(self):
+        with database.db() as conn:
+            versions = [row["version"] for row in conn.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"
+            )]
+            user_version = conn.execute("PRAGMA user_version").fetchone()[0]
+        self.assertEqual(versions, [1, 2])
+        self.assertEqual(user_version, 2)
+
+        database.init_db()
+        with database.db() as conn:
+            versions_after = [row["version"] for row in conn.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"
+            )]
+        self.assertEqual(versions_after, versions)
+
+    def test_context_builder_reads_only_configured_history_tail_and_appends_pending_user(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Large context", "roleplay", now, now),
+            )
+            conn.executemany(
+                "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                [
+                    (
+                        database.new_id(), chat_id,
+                        "user" if index % 2 == 0 else "assistant",
+                        f"history-{index:03d}", "complete",
+                        f"2026-01-01T00:{index // 60:02d}:{index % 60:02d}+00:00",
+                    )
+                    for index in range(120)
+                ],
+            )
+
+        messages, metrics = build_context(
+            chat_id=chat_id,
+            mode="roleplay",
+            character=None,
+            campaign=None,
+            current_message="new pending prompt",
+            global_settings={},
+            mode_settings={
+                "recent_max_messages": 25,
+                "recent_budget_tokens": 100000,
+                "recall_budget_tokens": 0,
+                "memory_budget_tokens": 0,
+                "lore_budget_tokens": 0,
+                "context_budget_tokens": 50000,
+                "max_tokens": 500,
+            },
+            pending_user_message="new pending prompt",
+        )
+        history_text = [item["content"] for item in messages if item["content"].startswith("history-")]
+        self.assertEqual(len(history_text), 25)
+        self.assertEqual(history_text[0], "history-095")
+        self.assertEqual(history_text[-1], "history-119")
+        self.assertEqual(messages[-1], {"role": "user", "content": "new pending prompt"})
+        self.assertEqual(metrics["history_scan_limit"], 25)
+        self.assertNotIn("history-000", history_text)
+
+    def test_memory_summary_fetches_only_rows_after_its_cursor(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        message_ids = []
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Incremental memory", "roleplay", now, now),
+            )
+            for index in range(320):
+                message_id = database.new_id()
+                message_ids.append(message_id)
+                conn.execute(
+                    "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                    (
+                        message_id, chat_id, "user" if index % 2 == 0 else "assistant",
+                        f"message-{index}", "complete",
+                        f"2026-01-01T00:{index // 60:02d}:{index % 60:02d}+00:00",
+                    ),
+                )
+            conn.execute(
+                "INSERT INTO chat_memory(chat_id,summary,summary_until_message_id,pinned_facts_json,updated_at) "
+                "VALUES(?,?,?,?,?)",
+                (chat_id, "old summary", message_ids[249], "[]", now),
+            )
+
+        pending = messages_to_summarize(chat_id, every=4, keep_recent=4)
+        self.assertEqual(len(pending), 66)
+        self.assertEqual(pending[0]["id"], message_ids[250])
+        self.assertEqual(pending[-1]["id"], message_ids[315])
+
+    def test_generation_lease_allows_only_one_active_generation_per_scene(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Lease scene", "roleplay", now, now),
+            )
+            self.assertTrue(claim_generation(
+                conn, chat_id=chat_id, generation_id="generation-one", message_id="message-one"
+            ))
+        with database.db() as conn:
+            self.assertFalse(claim_generation(
+                conn, chat_id=chat_id, generation_id="generation-two", message_id="message-two"
+            ))
+        release_generation(chat_id, "generation-one")
+        with database.db() as conn:
+            self.assertTrue(claim_generation(
+                conn, chat_id=chat_id, generation_id="generation-two", message_id="message-two"
+            ))
+
+    def test_stale_streams_are_marked_interrupted_on_restart(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Restart recovery", "roleplay", now, now),
+            )
+            conn.execute(
+                "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                ("stale-stream", chat_id, "assistant", "", "streaming", now),
+            )
+            claim_generation(
+                conn, chat_id=chat_id, generation_id="stale-generation", message_id="stale-stream"
+            )
+        self.assertEqual(recover_stale_generations(), 1)
+        with database.db() as conn:
+            message = conn.execute("SELECT status,content FROM messages WHERE id='stale-stream'").fetchone()
+            leases = conn.execute("SELECT COUNT(*) FROM generation_locks").fetchone()[0]
+        self.assertEqual(message["status"], "interrupted")
+        self.assertIn("остановки Ember RPG", message["content"])
+        self.assertEqual(leases, 0)
+
+    def test_pre_migration_backup_preserves_existing_database(self):
+        temp = tempfile.TemporaryDirectory()
+        path = Path(temp.name) / "legacy.sqlite3"
+        with sqlite3.connect(path) as conn:
+            conn.execute("CREATE TABLE chats(id TEXT PRIMARY KEY, title TEXT)")
+            conn.execute("CREATE TABLE providers(id TEXT PRIMARY KEY, name TEXT)")
+            conn.execute("INSERT INTO chats VALUES('scene-1','Legacy scene')")
+            conn.execute("INSERT INTO providers VALUES('provider-1','Local')")
+        backup = backup_before_migrations(path)
+        self.assertIsNotNone(backup)
+        with sqlite3.connect(backup) as conn:
+            self.assertEqual(conn.execute("SELECT title FROM chats").fetchone()[0], "Legacy scene")
+            self.assertEqual(conn.execute("SELECT name FROM providers").fetchone()[0], "Local")
+        temp.cleanup()
 
     def test_fts_retrieves_old_relevant_detail_outside_recent_window(self):
         now = database.utc_now()
