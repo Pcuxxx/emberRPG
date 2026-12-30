@@ -16,6 +16,8 @@
     chatId: null,
     chat: null,
     messages: [],
+    messageHistory: { hasMore: false, loading: false },
+    restoreMessageScroll: null,
     providerId: '',
     apiEditId: null,
     apiDraft: null,
@@ -254,6 +256,7 @@
           </div>
         </div>
         <div class="message-stream" id="message-stream">
+          ${state.messageHistory.hasMore ? `<div class="history-load-wrap"><button type="button" class="history-load-button" id="load-older-messages" ${state.messageHistory.loading ? 'disabled' : ''}>${state.messageHistory.loading ? 'Загружаем…' : 'Показать предыдущие сообщения'}</button></div>` : ''}
           ${state.messages.length ? state.messages.map(renderMessage).join('') : `
             <div class="empty-chat"><h2>Сцена пока пуста</h2>
               <p>Напиши первое сообщение, чтобы начать. Персонажа и мир можно добавить сейчас или позже.</p>
@@ -286,7 +289,15 @@
       button.textContent = showingOriginal ? 'Показать перевод' : 'Показать оригинал';
     }));
     const stream = $('#message-stream');
-    if (stream) stream.scrollTop = stream.scrollHeight;
+    if (stream && state.restoreMessageScroll) {
+      const restore = state.restoreMessageScroll;
+      state.restoreMessageScroll = null;
+      requestAnimationFrame(() => {
+        if (stream.isConnected) stream.scrollTop = restore.top + stream.scrollHeight - restore.height;
+      });
+    } else if (stream) {
+      stream.scrollTop = stream.scrollHeight;
+    }
   }
 
   function renderMessage(message) {
@@ -326,7 +337,7 @@
           <div class="context-stat"><span>Модель</span><strong>${esc(provider?.model || 'Не выбрана')}</strong></div>
           <div class="context-stat"><span>Профиль API</span><strong>${esc(provider?.name || 'Нет')}</strong></div>
           <div class="context-stat"><span>Активный лор</span><strong>${activeLore} записей</strong></div>
-          <div class="context-stat"><span>Сообщения</span><strong>${state.messages.length}</strong></div>
+          <div class="context-stat"><span>Сообщения загружены</span><strong>${state.messages.length}${state.messageHistory.hasMore ? '+' : ''}</strong></div>
         </div>
       </div>
       <div class="inspector-block"><div class="inspector-block-label">ПАМЯТЬ СЦЕНЫ</div><div class="inspector-card"><div class="inspector-text">${esc((state.memory?.summary || 'Сводка пока не создана. История сохраняется полностью; в запрос попадает только выбранная часть контекста.').slice(0,420))}</div><div class="context-stat"><span>Сводка</span><strong>${state.memory?.summary ? 'есть' : 'нет'}</strong></div><div class="context-stat"><span>Закреплённые факты</span><strong>${state.memory?.pinned_facts?.length || 0}</strong></div><div class="context-stat"><span>Токены на сводки</span><strong>${Number(state.memory?.summary_usage?.total_tokens || 0).toLocaleString('ru-RU')}</strong></div><button class="inspector-link" id="inspect-memory">Управлять памятью ↗</button></div></div>
@@ -339,6 +350,9 @@
   }
 
   function bindChatEvents() {
+    $('#load-older-messages')?.addEventListener('click', () => {
+      loadOlderMessages().catch((error) => toast(error.message, 'error'));
+    });
     $('#composer-form')?.addEventListener('submit', (event) => { event.preventDefault(); sendCurrentMessage(); });
     $('#message-input')?.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendCurrentMessage(); }
@@ -546,6 +560,40 @@
     }
   }
 
+  async function loadOlderMessages() {
+    if (state.messageHistory.loading || !state.messageHistory.hasMore || !state.chatId || !state.messages.length) return;
+    const chatId = state.chatId;
+    const before = state.messages[0].id;
+    const stream = $('#message-stream');
+    const viewport = { top: stream?.scrollTop || 0, height: stream?.scrollHeight || 0 };
+    const button = $('#load-older-messages');
+    state.messageHistory.loading = true;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Загружаем…';
+    }
+    try {
+      const result = await api(
+        `/api/chats/${encodeURIComponent(chatId)}/messages?before=${encodeURIComponent(before)}&limit=100`
+      );
+      if (state.chatId !== chatId || state.page !== 'chat') return;
+      const knownIds = new Set(state.messages.map((message) => message.id));
+      const older = (result.messages || []).filter((message) => !knownIds.has(message.id));
+      state.messages = [...older, ...state.messages];
+      state.messageHistory = { hasMore: !!result.has_more_messages, loading: false };
+      state.restoreMessageScroll = viewport;
+      renderPage();
+    } catch (error) {
+      if (button?.isConnected) {
+        button.disabled = false;
+        button.textContent = 'Не удалось загрузить. Повторить';
+      }
+      throw error;
+    } finally {
+      state.messageHistory.loading = false;
+    }
+  }
+
   async function loadChat(chatId, shouldRender = true) {
     if (!chatId) return;
     if (state.activeSend && state.activeSend.chatId !== chatId) {
@@ -557,6 +605,8 @@
     state.chatId = chatId;
     state.chat = result.chat;
     state.messages = result.messages;
+    state.messageHistory = { hasMore: !!result.has_more_messages, loading: false };
+    state.restoreMessageScroll = null;
     state.gameState = null;
     state.memory = result.memory || null;
     state.chatUsage = result.usage_totals || null;
