@@ -25,7 +25,7 @@ from google_translate import translate_with_google
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 
 
 @asynccontextmanager
@@ -495,26 +495,13 @@ def bootstrap():
     campaigns = all_rows("SELECT * FROM campaigns ORDER BY updated_at DESC")
     chats = all_rows(
         """SELECT c.*, ch.name AS character_name, ca.name AS campaign_name,
-                  (SELECT content FROM messages m WHERE m.chat_id=c.id AND m.role='assistant' AND m.status='complete' ORDER BY created_at DESC LIMIT 1) AS last_reply
+                  (SELECT substr(content,1,180) FROM messages m WHERE m.chat_id=c.id AND m.role='assistant' AND m.status='complete' ORDER BY created_at DESC,rowid DESC LIMIT 1) AS last_reply
            FROM chats c LEFT JOIN characters ch ON ch.id=c.character_id LEFT JOIN campaigns ca ON ca.id=c.campaign_id
            ORDER BY c.updated_at DESC LIMIT 100"""
     )
     prompts = {mode: [safe_prompt(row) for row in all_rows("SELECT * FROM prompt_blocks WHERE mode=? ORDER BY order_index ASC,rowid ASC", (mode,))] for mode in MODES}
     lore = all_rows("SELECT * FROM lore_entries ORDER BY priority DESC,rowid ASC")
     configs = {mode: mode_config(mode) for mode in MODES}
-    usage = one_row(
-        "SELECT COALESCE(SUM(input_tokens),0) AS input_tokens, COALESCE(SUM(output_tokens),0) AS output_tokens, "
-        "COALESCE(SUM(total_tokens),0) AS total_tokens, COALESCE(SUM(cached_tokens),0) AS cached_input_tokens, COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, COALESCE(SUM(cost_usd),0) AS cost_usd "
-        "FROM messages WHERE role='assistant' AND status='complete'"
-    ) or {}
-    memory_usage = one_row(
-        "SELECT COALESCE(SUM(summary_input_tokens_total),0) AS memory_input_tokens, "
-        "COALESCE(SUM(summary_output_tokens_total),0) AS memory_output_tokens, "
-        "COALESCE(SUM(summary_total_tokens_total),0) AS memory_total_tokens, "
-        "COALESCE(SUM(summary_cost_usd_total),0) AS memory_cost_usd FROM chat_memory"
-    ) or {}
-    usage.update(memory_usage)
-    usage["total_tokens_including_memory"] = int(usage.get("total_tokens") or 0) + int(usage.get("memory_total_tokens") or 0)
     provider_payload = []
     for provider in providers:
         safe = safe_provider(provider)
@@ -531,7 +518,7 @@ def bootstrap():
         "mode_settings": configs,
         "lore": [safe_lore(e) for e in lore],
         "settings": setting_map(),
-        "usage_totals": usage,
+        "usage_totals": {},
     }
 
 
@@ -995,7 +982,7 @@ def create_chat(item: ChatInput):
 
 
 @app.get("/api/chats/{chat_id}")
-def get_chat(chat_id: str):
+def get_chat(chat_id: str, limit: int = Query(default=100, ge=20, le=500)):
     chat = one_row(
         """SELECT c.*, ch.name AS character_name, ca.name AS campaign_name
            FROM chats c LEFT JOIN characters ch ON ch.id=c.character_id LEFT JOIN campaigns ca ON ca.id=c.campaign_id
@@ -1003,7 +990,13 @@ def get_chat(chat_id: str):
     )
     if not chat:
         raise HTTPException(404, "Сцена не найдена")
-    messages = all_rows("SELECT * FROM messages WHERE chat_id=? ORDER BY created_at ASC,rowid ASC", (chat_id,))
+    message_rows = all_rows(
+        "SELECT * FROM messages WHERE chat_id=? ORDER BY created_at DESC,rowid DESC LIMIT ?",
+        (chat_id, limit + 1),
+    )
+    has_more_messages = len(message_rows) > limit
+    messages = list(reversed(message_rows[:limit]))
+    oldest_message_id = messages[0]["id"] if messages else None
     usage = one_row(
         "SELECT COALESCE(SUM(input_tokens),0) AS input_tokens, COALESCE(SUM(output_tokens),0) AS output_tokens, "
         "COALESCE(SUM(total_tokens),0) AS total_tokens, COALESCE(SUM(cached_tokens),0) AS cached_input_tokens, COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, COALESCE(SUM(cost_usd),0) AS cost_usd "
@@ -1016,8 +1009,44 @@ def get_chat(chat_id: str):
     ) or {}
     usage.update(memory_usage)
     usage["total_tokens_including_memory"] = int(usage.get("total_tokens") or 0) + int(usage.get("memory_total_tokens") or 0)
-    return {"chat": chat, "messages": messages, "memory": memory_snapshot(chat_id), "usage_totals": usage}
+    return {
+        "chat": chat,
+        "messages": messages,
+        "memory": memory_snapshot(chat_id),
+        "usage_totals": usage,
+        "has_more_messages": has_more_messages,
+        "oldest_message_id": oldest_message_id,
+    }
 
+
+
+@app.get("/api/chats/{chat_id}/messages")
+def get_older_messages(
+    chat_id: str,
+    before: str = Query(..., min_length=1, max_length=80),
+    limit: int = Query(default=100, ge=20, le=500),
+):
+    if not one_row("SELECT id FROM chats WHERE id=?", (chat_id,)):
+        raise HTTPException(404, "Сцена не найдена")
+    cursor = one_row(
+        "SELECT created_at, rowid AS row_position FROM messages WHERE id=? AND chat_id=?",
+        (before, chat_id),
+    )
+    if not cursor:
+        raise HTTPException(404, "Сообщение для продолжения истории не найдено")
+    rows = all_rows(
+        "SELECT * FROM messages WHERE chat_id=? "
+        "AND (created_at < ? OR (created_at = ? AND rowid < ?)) "
+        "ORDER BY created_at DESC,rowid DESC LIMIT ?",
+        (chat_id, cursor["created_at"], cursor["created_at"], cursor["row_position"], limit + 1),
+    )
+    has_more_messages = len(rows) > limit
+    messages = list(reversed(rows[:limit]))
+    return {
+        "messages": messages,
+        "has_more_messages": has_more_messages,
+        "oldest_message_id": messages[0]["id"] if messages else None,
+    }
 
 
 def game_state_snapshot(chat_id: str) -> dict[str, Any]:
