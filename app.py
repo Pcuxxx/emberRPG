@@ -19,22 +19,25 @@ from pydantic import BaseModel, Field
 from context_builder import build_context, memory_snapshot, messages_to_summarize, save_memory
 from database import DND_PROMPTS, MODES, ROLEPLAY_PROMPTS, db, init_db, new_id, row_dict, utc_now
 from providers import complete_text, fetch_models, safe_provider, stream_completion_events, test_provider
+from advanced_features import build_advanced_context, init_advanced_db, router as advanced_router
 from security import encrypt_secret
 from google_translate import translate_with_google
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     """Initialize the local database once when the application starts."""
     init_db()
+    init_advanced_db()
     yield
 
 
 app = FastAPI(title="Ember RPG", version=VERSION, docs_url=None, redoc_url=None, lifespan=lifespan)
+app.include_router(advanced_router)
 
 
 @app.middleware("http")
@@ -1385,6 +1388,27 @@ def delete_chat(chat_id: str):
     return {"ok": True}
 
 
+@app.get("/api/chats/{chat_id}/context-preview")
+def chat_context_preview(chat_id: str, q: str = Query("", max_length=5000)):
+    chat = one_row("SELECT * FROM chats WHERE id=?", (chat_id,))
+    if not chat:
+        raise HTTPException(404, "Сцена не найдена")
+    mode = valid_mode(chat.get("mode", "roleplay"))
+    config = mode_config(mode)
+    character = get_character(chat.get("character_id"))
+    campaign = get_campaign(chat.get("campaign_id"))
+    state_budget = max(200, min(2000, int(config.get("context_budget_tokens", 20000) or 20000) // 8))
+    scene_context = game_state_context(game_state_snapshot(chat_id), max_tokens=state_budget)
+    advanced_context = build_advanced_context(chat_id, q, max_chars=max(1200, min(7000, state_budget * 3)))
+    extra_context = "\n\n".join(part for part in (scene_context, advanced_context) if part)
+    messages, metrics = build_context(
+        chat_id=chat_id, mode=mode, character=character, campaign=campaign,
+        current_message=q, global_settings=setting_map(), mode_settings=config,
+        extra_context=extra_context,
+    )
+    return {"messages": messages, "metrics": metrics}
+
+
 @app.post("/api/chats/{chat_id}/send")
 async def send_message(chat_id: str, item: SendInput):
     chat = one_row("SELECT * FROM chats WHERE id=?", (chat_id,))
@@ -1453,6 +1477,9 @@ async def send_message(chat_id: str, item: SendInput):
     campaign = get_campaign(chat.get("campaign_id"))
     state_context_budget = max(200, min(2000, int(config.get("context_budget_tokens", 20000) or 20000) // 8))
     recorded_state = game_state_context(game_state_snapshot(chat_id), max_tokens=state_context_budget)
+    advanced_context = build_advanced_context(chat_id, text, max_chars=max(1200, min(7000, state_context_budget * 3)))
+    if advanced_context:
+        recorded_state = "\n\n".join(part for part in (recorded_state, advanced_context) if part)
     prompt_messages, context_metrics = build_context(
         chat_id=chat_id, mode=mode, character=character, campaign=campaign,
         current_message=text, global_settings=setting_map(), mode_settings=config,

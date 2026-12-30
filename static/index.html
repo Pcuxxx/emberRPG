@@ -6,14 +6,14 @@
   <meta name="theme-color" content="#101512">
   <meta name="color-scheme" content="dark">
   <title>Ember — RPG workspace</title>
-  <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=0.5.0">
-  <link rel="stylesheet" href="/static/styles.css?v=0.5.0">
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=0.6.0">
+  <link rel="stylesheet" href="/static/styles.css?v=0.6.0">
 </head>
 <body>
   <div class="app-shell" id="app-shell">
     <aside class="sidebar">
       <div class="brand-lockup">
-        <img class="brand-icon" src="/static/icon.svg?v=0.5.0" alt="" width="38" height="38">
+        <img class="brand-icon" src="/static/icon.svg?v=0.6.0" alt="" width="38" height="38">
         <div><div class="brand-name">Ember</div><div class="brand-subtitle">RPG workspace</div></div>
       </div>
 
@@ -23,6 +23,7 @@
       <nav class="main-nav" aria-label="Основная навигация">
         <button class="nav-item active" data-page="chat"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M8 4v16M8 9h12"/></svg></span><span>Сцены</span></button>
         <button class="nav-item" data-page="state"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19.5h16M6.5 16V9.5m5 6.5V4.5m5 11.5v-4"/><circle cx="6.5" cy="7" r="1.5"/><circle cx="11.5" cy="3" r="1.5"/><circle cx="16.5" cy="10" r="1.5"/></svg></span><span>Состояние</span></button>
+        <a class="nav-item" href="/advanced" style="text-decoration:none"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 2.2 5.2L20 10l-5.8 1.8L12 17l-2.2-5.2L4 10l5.8-1.8L12 3Z"/><path d="M18 15v6M15 18h6"/></svg></span><span>Игровые системы</span></a>
         <button class="nav-item" data-page="characters"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M5.2 20c.5-3.6 2.8-5.5 6.8-5.5s6.3 1.9 6.8 5.5"/></svg></span><span>Персонажи</span><span class="nav-count" id="characters-count">0</span></button>
         <button class="nav-item" data-page="campaigns"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m14.8 9.2-2 5.6-5.6 2 2-5.6 5.6-2Z"/></svg></span><span>Кампании</span><span class="nav-count" id="campaigns-count">0</span></button>
         <button class="nav-item" data-page="lore"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4.5h11.5A2.5 2.5 0 0 1 19 7v13H7a2 2 0 0 1-2-2V4.5Z"/><path d="M5 4.5v13A2.5 2.5 0 0 0 7.5 20M9 9h6M9 12.5h6"/></svg></span><span>База знаний</span></button>
@@ -36,7 +37,7 @@
 
       <div class="sidebar-bottom">
         <button class="nav-item" data-page="settings"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.5v2m0 13v2m8.5-8.5h-2m-13 0h-2m14.5-6-1.4 1.4m-9.2 9.2L6 18m12 0-1.4-1.4M6 6l1.4 1.4"/><circle cx="12" cy="12" r="4.2"/></svg></span><span>Настройки</span></button>
-        <div class="local-indicator"><span class="local-pulse"></span><span>Работает локально</span><span class="version-label">v0.5.0</span></div>
+        <div class="local-indicator"><span class="local-pulse"></span><span>Работает локально</span><span class="version-label">v0.6.0</span></div>
       </div>
     </aside>
 
@@ -80,6 +81,6 @@
 
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-stack" aria-live="polite"></div>
-  <script src="/static/app.js?v=0.5.0"></script>
+  <script src="/static/app.js?v=0.6.0"></script>
 </body>
 </html>
