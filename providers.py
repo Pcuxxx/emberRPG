@@ -383,7 +383,10 @@ def _model_entry(item: dict[str, Any]) -> dict[str, Any] | None:
     if not model_id:
         return None
     pricing = item.get("pricing") if isinstance(item.get("pricing"), dict) else {}
-    architecture = item.get("architecture") if isinstance(item.get("architecture"), dict) else {}
+    architecture_value = item.get("architecture")
+    architecture: dict[str, Any] = (
+        architecture_value if isinstance(architecture_value, dict) else {}
+    )
     top_provider_value = item.get("top_provider")
     top_provider: dict[str, Any] = (
         top_provider_value if isinstance(top_provider_value, dict) else {}
