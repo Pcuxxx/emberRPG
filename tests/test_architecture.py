@@ -892,7 +892,7 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         self.client.post("/api/chats", json={"mode": "roleplay", "title": "Backup target"})
         backup = self.client.get("/api/advanced/backup")
         self.assertEqual(backup.status_code, 200)
-        self.assertTrue(backup.content.startswith(b"SQLite format 3\\x00"))
+        self.assertTrue(backup.content.startswith(b"SQLite format 3\x00"))
 
         self.client.post("/api/chats", json={"mode": "roleplay", "title": "Added after backup"})
         restored = self.client.post(
