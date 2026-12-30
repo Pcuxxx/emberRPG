@@ -41,7 +41,7 @@ from google_translate import translate_with_google
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 logger = logging.getLogger("ember")
 # Keep background lease timers isolated from tests or subsystems that patch
 # asyncio.sleep to accelerate provider retry/backoff paths.
