@@ -1613,6 +1613,7 @@ async def send_message(chat_id: str, item: SendInput):
             # Provider errors and partial answers are never replayed automatically.
             for attempt in range(2):
                 attempt_chunks: list[str] = []
+                chunks = attempt_chunks  # preserve partial text if this stream fails or is cancelled
                 attempt_usage: dict[str, Any] = {}
                 attempt_model = provider["model"]
                 async for event in stream_completion_events(provider, prompt_messages, generation):
