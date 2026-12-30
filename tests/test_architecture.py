@@ -881,7 +881,7 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         providers.set_shared_http_client(client)
 
     def test_backup_export_streams_sqlite_and_restore_keeps_pre_restore_snapshot(self):
-        first = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Backup target"}).json()
+        self.client.post("/api/chats", json={"mode": "roleplay", "title": "Backup target"})
         backup = self.client.get("/api/advanced/backup")
         self.assertEqual(backup.status_code, 200)
         self.assertTrue(backup.content.startswith(b"SQLite format 3\\x00"))
