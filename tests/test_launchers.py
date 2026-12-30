@@ -63,6 +63,19 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("Резервные копии", source)
         self.assertIn("Сначала создай игровую сцену", source)
 
+    def test_advanced_encounter_page_handles_missing_active_encounter(self):
+        source = (ROOT / "static/advanced.js").read_text(encoding="utf-8")
+        self.assertIn("state.data.encounter = null;", source)
+        self.assertIn("const currentIndex = encounter && members.length", source)
+        self.assertIn("const currentMember = currentIndex >= 0 ? members[currentIndex] : null;", source)
+        self.assertNotIn("Math.min(encounter.current_index || 0", source)
+
+    def test_advanced_layout_defines_all_grid_spans_used_by_pages(self):
+        source = (ROOT / "static/advanced.css").read_text(encoding="utf-8")
+        self.assertIn(".col-5 { grid-column: span 5; }", source)
+        self.assertIn(".col-7 { grid-column: span 7; }", source)
+        self.assertIn(".col-8,.col-7,.col-6,.col-5,.col-4 { grid-column: span 12; }", source)
+
     def test_api_profile_save_uses_html_form_for_checkbox_and_blocks_duplicate_submit(self):
         source = (ROOT / "static/app.js").read_text(encoding="utf-8")
         handler = source.split("async function saveApiProfile(event) {", 1)[1].split(
