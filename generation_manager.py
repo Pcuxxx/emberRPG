@@ -40,6 +40,7 @@ def claim_generation(
                 'Генерация прервана: срок блокировки истёк.'
             ELSE content END
         WHERE chat_id=?
+          AND id <> ?
           AND status='streaming'
           AND NOT EXISTS (
               SELECT 1 FROM generation_locks AS lease
@@ -48,7 +49,7 @@ def claim_generation(
                 AND lease.heartbeat_at >= ?
           )
         """,
-        (chat_id, cutoff),
+        (chat_id, message_id, cutoff),
     )
     conn.execute(
         "DELETE FROM generation_locks WHERE chat_id=? AND (heartbeat_at IS NULL OR heartbeat_at < ?)",
