@@ -1196,7 +1196,6 @@ def get_game_state(chat_id: str):
 
 @app.put("/api/chats/{chat_id}/state")
 def update_game_state(chat_id: str, item: GameStateInput):
-    snapshot = game_state_snapshot(chat_id)
     now = utc_now()
     with db() as conn:
         conn.execute(
