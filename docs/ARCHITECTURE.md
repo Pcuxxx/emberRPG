@@ -25,8 +25,8 @@ FastAPI (app.py)
 ## Компоненты
 
 - `app.py` — локальные API, сцены, потоковая отправка и сборка полного запроса. При запуске инициализирует базовую и расширенную SQLite-схемы.
-- `providers.py` — авторизация, модели, API payloads, streaming и usage.
-- `context_builder.py` — недавняя история, память, recall, обычный лорбук и бюджеты контекста.
+- `providers.py` — авторизация, модели, API payloads, streaming, provider prompt caching и usage метрики cache read/write.
+- `context_builder.py` — недавняя история, сводка, BM25-recall с дедупликацией, lorebook, стабильный префикс и бюджеты контекста.
 - `advanced_features.py` — отдельный FastAPI router для долгоживущего состояния мира, листов персонажей, группы, NPC, столкновений, AI-предложений, ветвей истории, scoped lore, документов, галереи и резервных копий.
 - `database.py` — базовая SQLite-схема, миграции и стандартные промты.
 - `static/` — основной интерфейс и отдельная страница расширенного рабочего пространства без frontend build step.

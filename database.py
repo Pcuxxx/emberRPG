@@ -226,6 +226,7 @@ DEFAULT_MODE_SETTINGS: dict[str, dict[str, Any]] = {
         "advanced_params": {},
         "memory_provider_id": "",
         "send_token_stats": True,
+        "prompt_cache_enabled": True,
     },
     "dnd": {
         "provider_id": "",
@@ -246,6 +247,7 @@ DEFAULT_MODE_SETTINGS: dict[str, dict[str, Any]] = {
         "advanced_params": {},
         "memory_provider_id": "",
         "send_token_stats": True,
+        "prompt_cache_enabled": True,
     },
 }
 
@@ -515,6 +517,7 @@ def init_db() -> None:
             ("usage_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("total_tokens", "INTEGER"),
             ("cached_tokens", "INTEGER"),
+            ("cache_creation_tokens", "INTEGER"),
             ("reasoning_tokens", "INTEGER"),
             ("cost_usd", "REAL"),
             ("duration_ms", "INTEGER"),

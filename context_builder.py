@@ -50,63 +50,91 @@ def _get_memory(chat_id: str) -> dict[str, Any]:
 
 
 def _relevant_old_messages(chat_id: str, current_message: str, recent_ids: set[str], budget: int, max_results: int = 5) -> list[dict[str, str]]:
+    """Retrieve old dialogue with local BM25 ranking; never calls an embedding or chat API."""
     query = _terms(current_message)
     if not query or budget <= 0 or max_results <= 0:
         return []
-    rows = []
     with db() as conn:
-        # Prefer SQLite FTS5 when available: it keeps retrieval fast for very long sessions.
-        # The lexical overlap fallback below keeps older/minimal SQLite builds supported.
-        fts_terms = [term.replace('"', '""') for term, _ in query.most_common(12)]
+        fts_terms = [term.replace('"', '""') for term, _ in query.most_common(20)]
         fts_query = " OR ".join(f'"{term}"' for term in fts_terms)
         try:
             rows = conn.execute(
                 "SELECT m.id,m.role,m.content,m.created_at FROM messages_fts "
                 "JOIN messages m ON m.id=messages_fts.message_id "
                 "WHERE messages_fts MATCH ? AND messages_fts.chat_id=? AND m.status='complete' "
-                "ORDER BY bm25(messages_fts) LIMIT 120",
+                "ORDER BY bm25(messages_fts) LIMIT 240",
                 (fts_query, chat_id),
             ).fetchall()
         except Exception:
+            # FTS5 is optional. Keep the fallback bounded for very long campaigns.
             rows = conn.execute(
-                "SELECT id,role,content,created_at FROM messages WHERE chat_id=? AND role IN ('user','assistant') AND status='complete' ORDER BY created_at ASC, rowid ASC",
+                "SELECT id,role,content,created_at FROM messages "
+                "WHERE chat_id=? AND role IN ('user','assistant') AND status='complete' "
+                "ORDER BY created_at DESC,rowid DESC LIMIT 2000",
                 (chat_id,),
             ).fetchall()
-    # FTS returns rows by relevance, not time. Sort the candidate window by its
-    # actual timestamps before applying the small recency boost below.
-    rows = sorted(rows, key=lambda row: (str(row["created_at"] or ""), str(row["id"])))
-    candidates: list[tuple[float, dict[str, str]]] = []
-    total = max(1, len(rows))
-    for index, row in enumerate(rows):
-        if row["id"] in recent_ids:
+
+    rows = [row for row in rows if row["id"] not in recent_ids and str(row["content"] or "").strip()]
+    rows.sort(key=lambda row: (str(row["created_at"] or ""), str(row["id"])))
+    if not rows:
+        return []
+
+    tokenized = [_terms(str(row["content"] or "")) for row in rows]
+    doc_frequency: Counter[str] = Counter()
+    for terms in tokenized:
+        doc_frequency.update(terms.keys())
+    document_count = max(1, len(rows))
+    average_length = max(1.0, sum(sum(terms.values()) for terms in tokenized) / document_count)
+    query_terms = list(query.items())
+    k1, b = 1.5, 0.75
+    ranked: list[tuple[float, int, dict[str, str], set[str]]] = []
+
+    for index, (row, terms) in enumerate(zip(rows, tokenized)):
+        length = max(1, sum(terms.values()))
+        score = 0.0
+        for term, query_frequency in query_terms:
+            frequency = terms.get(term, 0)
+            if not frequency:
+                continue
+            df = doc_frequency.get(term, 0)
+            inverse_frequency = math.log(1.0 + (document_count - df + 0.5) / (df + 0.5))
+            denominator = frequency + k1 * (1.0 - b + b * length / average_length)
+            score += inverse_frequency * (frequency * (k1 + 1.0) / denominator) * (1.0 + math.log1p(query_frequency))
+        if score <= 0:
             continue
-        content = str(row["content"] or "").strip()
-        if not content:
-            continue
-        terms = _terms(content)
-        if not terms:
-            continue
-        overlap = sum(min(count, query[word]) * (1.0 + math.log1p(query[word])) for word, count in terms.items() if word in query)
-        if overlap <= 0:
-            continue
-        # A mild recency boost, not enough to hide a strong old match.
-        recency = 0.85 + 0.15 * (index / total)
-        score = overlap * recency / max(1.0, math.sqrt(estimate_tokens(content)))
-        candidates.append((score, {"role": row["role"], "content": content}))
-    candidates.sort(key=lambda item: item[0], reverse=True)
-    chosen: list[dict[str, str]] = []
+        # A restrained recency boost breaks ties without burying older specific facts.
+        recency = 0.92 + 0.08 * ((index + 1) / document_count)
+        ranked.append((
+            score * recency,
+            index,
+            {"id": str(row["id"]), "role": str(row["role"]), "content": str(row["content"]).strip(), "created_at": str(row["created_at"] or "")},
+            set(terms.keys()),
+        ))
+
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    chosen: list[tuple[int, dict[str, str]]] = []
+    chosen_terms: list[set[str]] = []
     used = 0
-    for _, item in candidates:
-        cost = estimate_tokens(item["content"])
+    for _, index, item, terms in ranked:
+        # Keep near-identical excerpts from crowding out distinct story facts.
+        redundant = any(
+            len(terms & previous) / max(1, min(len(terms), len(previous))) >= 0.82
+            for previous in chosen_terms
+        )
+        if redundant:
+            continue
+        cost = estimate_tokens(item["content"]) + 8
         if used + cost > budget:
             continue
-        chosen.append(item)
+        chosen.append((index, item))
+        chosen_terms.append(terms)
         used += cost
-        if len(chosen) >= max(0, max_results):
+        if len(chosen) >= max_results:
             break
-    # The retrieval section is a set of references, not a second chronological transcript.
-    return chosen
 
+    # Return selected excerpts in story chronology rather than ranking order.
+    chosen.sort(key=lambda item: item[0])
+    return [item for _, item in chosen]
 
 def build_context(
     *,
@@ -179,12 +207,13 @@ def build_context(
         "character_context": character_context,
         "campaign_context": campaign_context,
     }
-    messages: list[dict[str, str]] = []
+    messages: list[dict[str, Any]] = []
     for row in prompt_rows:
         content = _render(str(row["content"]), values)
         if content:
             messages.append({"role": row["role"], "content": content})
 
+    cacheable_system_blocks = sum(1 for item in messages if item.get("role") == "system")
     memory = _get_memory(chat_id)
     summary = str(memory.get("summary") or "").strip()
     pinned = [str(x).strip() for x in memory.get("pinned_facts", []) if str(x).strip()]
@@ -294,6 +323,9 @@ def build_context(
             "over_budget": True,
             "recent_messages": len(recent),
             "retrieved_messages": len(recalled),
+            "retrieved_tokens": estimate_tokens(recall_text) if recall_text else 0,
+            "memory_tokens": estimate_tokens(memory_text) if memory_text else 0,
+            "cacheable_system_blocks": cacheable_system_blocks,
             "summary_present": bool(summary),
         }
         return messages, metrics
@@ -304,6 +336,9 @@ def build_context(
         "over_budget": False,
         "recent_messages": len(recent),
         "retrieved_messages": len(recalled),
+        "retrieved_tokens": estimate_tokens(recall_text) if recall_text else 0,
+        "memory_tokens": estimate_tokens(memory_text) if memory_text else 0,
+        "cacheable_system_blocks": cacheable_system_blocks,
         "summary_present": bool(summary),
     }
     return messages, metrics
@@ -339,7 +374,7 @@ def save_memory(chat_id: str, *, summary: str | None = None, pinned_facts: list[
     return memory_snapshot(chat_id)
 
 
-def messages_to_summarize(chat_id: str, every: int, keep_recent: int = 4) -> list[dict[str, str]]:
+def messages_to_summarize(chat_id: str, every: int, keep_recent: int = 4, *, force: bool = False) -> list[dict[str, str]]:
     memory = _get_memory(chat_id)
     with db() as conn:
         rows = conn.execute(
@@ -356,6 +391,6 @@ def messages_to_summarize(chat_id: str, every: int, keep_recent: int = 4) -> lis
     # Keep the configured tail out of the memory summary so current state remains in live context.
     cutoff = max(start, len(rows) - max(2, int(keep_recent)))
     pending = rows[start:cutoff]
-    if len(pending) < max(4, every):
+    if not force and len(pending) < max(4, every):
         return []
     return [{"id": row["id"], "role": row["role"], "content": row["content"]} for row in pending]
