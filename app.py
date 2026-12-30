@@ -25,7 +25,7 @@ from google_translate import translate_with_google
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 
 @asynccontextmanager
@@ -279,7 +279,7 @@ def update_mode_config(mode: str, values: dict[str, Any]) -> dict[str, Any]:
     allowed = {
         "provider_id", "temperature", "top_p", "max_tokens", "context_budget_tokens", "recent_budget_tokens",
         "memory_budget_tokens", "recall_budget_tokens", "lore_budget_tokens", "auto_summary", "summary_every",
-        "summary_max_tokens", "memory_provider_id", "send_token_stats", "advanced_params",
+        "summary_max_tokens", "memory_provider_id", "send_token_stats", "prompt_cache_enabled", "advanced_params",
         "recent_max_messages", "recall_max_messages", "summary_keep_recent",
     }
     config = mode_config(mode)
@@ -288,7 +288,7 @@ def update_mode_config(mode: str, values: dict[str, Any]) -> dict[str, Any]:
             continue
         if key in {"provider_id", "memory_provider_id"}:
             config[key] = str(value or "")
-        elif key in {"auto_summary", "send_token_stats"}:
+        elif key in {"auto_summary", "send_token_stats", "prompt_cache_enabled"}:
             config[key] = bool(value)
         elif key == "temperature":
             config[key] = max(0.0, min(2.0, float(value)))
@@ -330,6 +330,38 @@ def update_mode_config(mode: str, values: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
+def _bounded_summary_batch(pending: list[dict[str, str]], max_chars: int = 36000) -> list[dict[str, str]]:
+    """Take the oldest complete messages that fit; never advance the summary cursor past omitted turns."""
+    batch: list[dict[str, str]] = []
+    used = 0
+    limit = max(4000, int(max_chars))
+    for raw in pending:
+        row = dict(raw)
+        content = str(row.get("content") or "")
+        overhead = len(str(row.get("role") or "user")) + 16
+        remaining = limit - used - overhead
+        if remaining <= 0:
+            break
+        if len(content) > remaining:
+            if batch:
+                break
+            # One unusually long message must not block memory forever. Keep both
+            # ends with an explicit omission marker; the original stays in SQLite
+            # and remains available to local retrieval.
+            omission = "\n\n[…middle omitted from memory batch; original message is preserved…]\n\n"
+            available = max(256, remaining - len(omission))
+            head = max(128, int(available * 0.62))
+            tail = max(128, available - head)
+            row["content"] = content[:head] + omission + content[-tail:]
+            used += len(row["content"]) + overhead
+            batch.append(row)
+            break
+        row["content"] = content
+        used += len(content) + overhead
+        batch.append(row)
+    return batch
+
+
 async def update_memory_summary(chat_id: str, mode: str, primary_provider: dict[str, Any], config: dict[str, Any], force: bool = False) -> dict[str, Any] | None:
     every = max(4, int(config.get("summary_every", 16)))
     keep_recent = max(2, int(config.get("summary_keep_recent", 4)))
@@ -348,6 +380,9 @@ async def update_memory_summary(chat_id: str, mode: str, primary_provider: dict[
             pending = [dict(row) for row in rows[:-keep_recent]] if len(rows) > keep_recent else []
     if not pending:
         return None
+    pending = _bounded_summary_batch(pending)
+    if not pending:
+        return None
 
     memory_provider_id = str(config.get("memory_provider_id") or "")
     memory_provider = get_provider(memory_provider_id) if memory_provider_id else primary_provider
@@ -356,8 +391,7 @@ async def update_memory_summary(chat_id: str, mode: str, primary_provider: dict[
 
     current = memory_snapshot(chat_id)
     transcript = "\n\n".join(f"{row['role'].upper()}: {row['content']}" for row in pending)
-    # Bound the summarizer input. The original conversation remains intact in SQLite.
-    transcript = transcript[-48000:]
+    # The batch was bounded without skipping messages; the saved cursor advances only to pending[-1].
     prompt = [
         {
             "role": "system",
@@ -485,7 +519,7 @@ def bootstrap():
     configs = {mode: mode_config(mode) for mode in MODES}
     usage = one_row(
         "SELECT COALESCE(SUM(input_tokens),0) AS input_tokens, COALESCE(SUM(output_tokens),0) AS output_tokens, "
-        "COALESCE(SUM(total_tokens),0) AS total_tokens, COALESCE(SUM(cost_usd),0) AS cost_usd "
+        "COALESCE(SUM(total_tokens),0) AS total_tokens, COALESCE(SUM(cached_tokens),0) AS cached_input_tokens, COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, COALESCE(SUM(cost_usd),0) AS cost_usd "
         "FROM messages WHERE role='assistant' AND status='complete'"
     ) or {}
     memory_usage = one_row(
@@ -987,7 +1021,7 @@ def get_chat(chat_id: str):
     messages = all_rows("SELECT * FROM messages WHERE chat_id=? ORDER BY created_at ASC,rowid ASC", (chat_id,))
     usage = one_row(
         "SELECT COALESCE(SUM(input_tokens),0) AS input_tokens, COALESCE(SUM(output_tokens),0) AS output_tokens, "
-        "COALESCE(SUM(total_tokens),0) AS total_tokens, COALESCE(SUM(cost_usd),0) AS cost_usd "
+        "COALESCE(SUM(total_tokens),0) AS total_tokens, COALESCE(SUM(cached_tokens),0) AS cached_input_tokens, COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens, COALESCE(SUM(cost_usd),0) AS cost_usd "
         "FROM messages WHERE chat_id=? AND role='assistant' AND status='complete'", (chat_id,)
     ) or {}
     memory_usage = one_row(
@@ -1431,6 +1465,10 @@ async def send_message(chat_id: str, item: SendInput):
     elif not provider or not provider.get("model") or not provider.get("enabled", 1):
         raise HTTPException(400, "Выбери активный API-профиль с указанной моделью.")
 
+    if provider:
+        provider = dict(provider)
+        provider["prompt_cache"] = bool(config.get("prompt_cache_enabled", True))
+
     now = utc_now()
     user_message_id = new_id()
     with db() as conn:
@@ -1485,6 +1523,7 @@ async def send_message(chat_id: str, item: SendInput):
         current_message=text, global_settings=setting_map(), mode_settings=config,
         extra_context=recorded_state,
     )
+    provider["cacheable_system_blocks"] = int(context_metrics.get("cacheable_system_blocks", 0))
     if context_metrics.get("over_budget"):
         with db() as conn:
             conn.execute("DELETE FROM messages WHERE id=?", (user_message_id,))
@@ -1557,8 +1596,8 @@ async def send_message(chat_id: str, item: SendInput):
             estimated_output = max(1, (len(full_text.encode("utf-8")) + 11) // 12) if not usage and full_text else None
             with db() as conn:
                 conn.execute(
-                    """UPDATE messages SET content=?,original_content=?,status='complete',model=?,input_tokens=?,output_tokens=?,total_tokens=?,cached_tokens=?,reasoning_tokens=?,cost_usd=?,duration_ms=?,usage_json=?,estimated_input_tokens=?,estimated_output_tokens=? WHERE id=?""",
-                    (full_text, original_text if did_translate else "", actual_model, input_tokens, output_tokens, total_tokens, usage.get("cached_tokens"), usage.get("reasoning_tokens"), cost_usd, duration_ms, json.dumps(usage, ensure_ascii=False), estimated_input, estimated_output, assistant_id),
+                    """UPDATE messages SET content=?,original_content=?,status='complete',model=?,input_tokens=?,output_tokens=?,total_tokens=?,cached_tokens=?,cache_creation_tokens=?,reasoning_tokens=?,cost_usd=?,duration_ms=?,usage_json=?,estimated_input_tokens=?,estimated_output_tokens=? WHERE id=?""",
+                    (full_text, original_text if did_translate else "", actual_model, input_tokens, output_tokens, total_tokens, usage.get("cached_tokens"), usage.get("cache_creation_input_tokens"), usage.get("reasoning_tokens"), cost_usd, duration_ms, json.dumps(usage, ensure_ascii=False), estimated_input, estimated_output, assistant_id),
                 )
                 conn.execute("UPDATE chats SET updated_at=? WHERE id=?", (utc_now(), chat_id))
             done = {
