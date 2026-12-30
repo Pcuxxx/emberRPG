@@ -598,12 +598,22 @@ def init_db() -> None:
         prompt_seed_version = conn.execute("SELECT value FROM settings WHERE key='prompt_seed_version'").fetchone()
         if not prompt_seed_version or str(prompt_seed_version["value"]) != "3":
             defaults_by_mode = {"roleplay": ROLEPLAY_PROMPTS, "dnd": DND_PROMPTS}
+            migrating_v2_defaults = bool(prompt_seed_version) and str(prompt_seed_version["value"]) == "2"
+            deleted_legacy_defaults: set[tuple[str, str]] = set()
             for (mode, old_name), (new_name, legacy_fingerprint) in PROMPT_V2_RENAMES.items():
                 previous = conn.execute(
                     "SELECT id,content FROM prompt_blocks WHERE mode=? AND name=?",
                     (mode, old_name),
                 ).fetchone()
                 if not previous:
+                    localized_exists = conn.execute(
+                        "SELECT 1 FROM prompt_blocks WHERE mode=? AND name=?",
+                        (mode, new_name),
+                    ).fetchone()
+                    if migrating_v2_defaults and not localized_exists:
+                        # A missing v2 built-in block was deliberately removed.
+                        # Do not silently restore it under a translated name.
+                        deleted_legacy_defaults.add((mode, new_name))
                     continue
                 target = next((block for block in defaults_by_mode[mode] if block["name"] == new_name), None)
                 if not target:
@@ -634,7 +644,7 @@ def init_db() -> None:
                     "SELECT COALESCE(MAX(order_index),-1)+1 AS next_order FROM prompt_blocks WHERE mode=?", (mode,)
                 ).fetchone()["next_order"]
                 for block in defaults:
-                    if block["name"] in existing_names:
+                    if block["name"] in existing_names or (mode, block["name"]) in deleted_legacy_defaults:
                         continue
                     conn.execute(
                         "INSERT INTO prompt_blocks(id,name,role,content,enabled,order_index,updated_at,mode) VALUES(?,?,?,?,?,?,?,?)",
