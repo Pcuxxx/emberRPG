@@ -63,6 +63,19 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("Резервные копии", source)
         self.assertIn("Сначала создай игровую сцену", source)
 
+    def test_advanced_encounter_page_handles_missing_active_encounter(self):
+        source = (ROOT / "static/advanced.js").read_text(encoding="utf-8")
+        self.assertIn("state.data.encounter = null;", source)
+        self.assertIn("const currentIndex = encounter && members.length", source)
+        self.assertIn("const currentMember = currentIndex >= 0 ? members[currentIndex] : null;", source)
+        self.assertNotIn("Math.min(encounter.current_index || 0", source)
+
+    def test_advanced_layout_defines_all_grid_spans_used_by_pages(self):
+        source = (ROOT / "static/advanced.css").read_text(encoding="utf-8")
+        self.assertIn(".col-5 { grid-column: span 5; }", source)
+        self.assertIn(".col-7 { grid-column: span 7; }", source)
+        self.assertIn(".col-8,.col-7,.col-6,.col-5,.col-4 { grid-column: span 12; }", source)
+
     def test_api_profile_save_uses_html_form_for_checkbox_and_blocks_duplicate_submit(self):
         source = (ROOT / "static/app.js").read_text(encoding="utf-8")
         handler = source.split("async function saveApiProfile(event) {", 1)[1].split(
@@ -144,14 +157,14 @@ class LauncherTests(unittest.TestCase):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
         stylesheets = [line for line in html.splitlines() if 'rel="stylesheet"' in line]
         self.assertEqual(len(stylesheets), 1)
-        self.assertIn("styles.css?v=0.7.3", stylesheets[0])
+        self.assertIn("styles.css?v=0.7.4", stylesheets[0])
         self.assertNotIn("theme-022.css", html)
         self.assertNotIn("ember-polish.css", html)
 
     def test_current_brand_asset_is_the_svg_monogram(self):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
-        self.assertIn('href="/static/icon.svg?v=0.7.3"', html)
-        self.assertIn('src="/static/icon.svg?v=0.7.3"', html)
+        self.assertIn('href="/static/icon.svg?v=0.7.4"', html)
+        self.assertIn('src="/static/icon.svg?v=0.7.4"', html)
 
 
 if __name__ == "__main__":

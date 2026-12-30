@@ -315,7 +315,11 @@
   async function loadEncounters() {
     state.encounters = await api(`/api/advanced/scenes/${state.chatId}/encounters`);
     const current = state.encounters[0];
-    if (current) state.data.encounter = await api(`/api/advanced/overview?chat_id=${encodeURIComponent(state.chatId)}`).then(data => data.encounter);
+    if (current) {
+      state.data.encounter = await api(`/api/advanced/overview?chat_id=${encodeURIComponent(state.chatId)}`).then(data => data.encounter);
+    } else {
+      state.data.encounter = null;
+    }
   }
 
   async function renderEncounter() {
@@ -324,7 +328,10 @@
     const participants = state.data.participants || [];
     const npcs = state.data.npcs || [];
     const members = encounter?.members || [];
-    const currentMember = members[Math.max(0, Math.min(encounter.current_index || 0, members.length - 1))];
+    const currentIndex = encounter && members.length
+      ? Math.max(0, Math.min(Number(encounter.current_index) || 0, members.length - 1))
+      : -1;
+    const currentMember = currentIndex >= 0 ? members[currentIndex] : null;
     root.innerHTML = `${pageHeader('ENCOUNTER TRACKER', 'Столкновения', 'Инициатива, очередь ходов, HP, КБ и эффекты с длительностью. Трекер не бросает кубики за игроков и не применяет правила без явной команды.')}
       <div class="grid">
         <div class="col-4">${panel('Управление боем', 'Создать бой и менять его состояние', `
@@ -342,7 +349,7 @@
               <div class="wide"><button class="btn primary" type="submit">Добавить в инициативу</button></div>
             </form>` ) : ''}
         </div>
-        <div class="col-8">${panel('Порядок ходов', encounter ? `Раунд ${encounter.round_number} · инициатива по убыванию` : 'Пока нет активного столкновения', encounter && members.length ? `<div class="list">${members.map((member, index) => `<div class="list-item" style="${index === encounter.current_index ? 'border-color:#806348;background:#24271f' : ''}"><div class="list-item-head"><div><strong>${esc(member.name)}</strong><div class="panel-subtitle">${esc(member.kind)} · Инициатива ${member.initiative} · КБ ${member.armor_class}</div></div>${index === encounter.current_index && encounter.status === 'active' ? '<span class="pill success">Ход</span>' : ''}</div><div class="member-row"><span class="member-name">HP</span><input type="number" min="0" max="100000" value="${member.hp_current}" data-member-hp="${esc(member.id)}"><input type="number" min="1" max="100000" value="${member.hp_max}" data-member-max="${esc(member.id)}"><input type="text" value="${esc(member.conditions_json || '[]')}" data-member-conditions="${esc(member.id)}" aria-label="Эффекты JSON"><button class="btn small" data-action="save-member" data-id="${esc(member.id)}">Сохранить</button><button class="btn small danger" data-action="remove-member" data-id="${esc(member.id)}">×</button></div><div class="small-text muted">Эффекты: ${esc(parseJSON(member.conditions_json, []).map(c => `${c.name || 'эффект'}${Number.isInteger(c.duration) ? ` (${c.duration} ход.)` : ''}`).join(', ') || 'нет')}</div></div>`).join('')}</div>` : empty('Инициатива пока пуста', 'Создай столкновение и добавь участников.'))}
+        <div class="col-8">${panel('Порядок ходов', encounter ? `Раунд ${encounter.round_number} · инициатива по убыванию` : 'Пока нет активного столкновения', encounter && members.length ? `<div class="list">${members.map((member, index) => `<div class="list-item" style="${index === currentIndex ? 'border-color:#806348;background:#24271f' : ''}"><div class="list-item-head"><div><strong>${esc(member.name)}</strong><div class="panel-subtitle">${esc(member.kind)} · Инициатива ${member.initiative} · КБ ${member.armor_class}</div></div>${index === currentIndex && encounter.status === 'active' ? '<span class="pill success">Ход</span>' : ''}</div><div class="member-row"><span class="member-name">HP</span><input type="number" min="0" max="100000" value="${member.hp_current}" data-member-hp="${esc(member.id)}"><input type="number" min="1" max="100000" value="${member.hp_max}" data-member-max="${esc(member.id)}"><input type="text" value="${esc(member.conditions_json || '[]')}" data-member-conditions="${esc(member.id)}" aria-label="Эффекты JSON"><button class="btn small" data-action="save-member" data-id="${esc(member.id)}">Сохранить</button><button class="btn small danger" data-action="remove-member" data-id="${esc(member.id)}">×</button></div><div class="small-text muted">Эффекты: ${esc(parseJSON(member.conditions_json, []).map(c => `${c.name || 'эффект'}${Number.isInteger(c.duration) ? ` (${c.duration} ход.)` : ''}`).join(', ') || 'нет')}</div></div>`).join('')}</div>` : empty('Инициатива пока пуста', 'Создай столкновение и добавь участников.'))}
         </div>
       </div>`;
   }
