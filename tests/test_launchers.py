@@ -25,6 +25,26 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(runtime_modules.issubset(included))
         self.assertIn("advanced_features.py", included)
 
+    def test_release_builder_includes_migration_modules_and_tooling_config(self):
+        from scripts.build_release import collect_files
+
+        included = {path.relative_to(ROOT).as_posix() for path in collect_files()}
+        self.assertTrue({"migrations.py", "generation_manager.py", "pyrightconfig.json"}.issubset(included))
+
+    def test_ci_runs_browser_and_static_analysis_checks(self):
+        source = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("ruff check .", source)
+        self.assertIn("pyright", source)
+        self.assertIn("playwright install --with-deps chromium", source)
+        browser_tests = (ROOT / "tests/test_browser.py").read_text(encoding="utf-8")
+        self.assertIn("test_main_workspace_loads_without_uncaught_javascript_errors", browser_tests)
+        self.assertIn("test_main_and_advanced_pages_have_no_horizontal_overflow_at_common_widths", browser_tests)
+
+    def test_streaming_reveal_batches_dom_updates_at_twenty_fps(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        self.assertIn("const STREAM_REVEAL_FRAME_MS = 50;", source)
+        self.assertIn("schedule(STREAM_REVEAL_FRAME_MS);", source)
+
     def test_launchers_skip_package_install_when_dependencies_import(self):
         windows = (ROOT / "start_windows.bat").read_text(encoding="utf-8")
         linux = (ROOT / "start_linux.sh").read_text(encoding="utf-8")
