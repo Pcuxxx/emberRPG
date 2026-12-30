@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import mimetypes
 import os
 import tempfile
+from contextlib import closing
 import re
 import sqlite3
 import zipfile
@@ -23,6 +25,7 @@ from providers import complete_text
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 router = APIRouter()
+logger = logging.getLogger("ember.advanced")
 
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024
 MAX_DOCUMENT_CHARS = 1_000_000
@@ -1505,8 +1508,8 @@ def export_backup():
     os.close(descriptor)
     snapshot = Path(filename)
     try:
-        with sqlite3.connect(str(DB_PATH), timeout=20) as source:
-            with sqlite3.connect(str(snapshot), timeout=20) as target:
+        with closing(sqlite3.connect(str(DB_PATH), timeout=20)) as source:
+            with closing(sqlite3.connect(str(snapshot), timeout=20)) as target:
                 source.backup(target)
         if not snapshot.is_file() or snapshot.stat().st_size == 0:
             raise sqlite3.DatabaseError("empty backup")
@@ -1546,7 +1549,7 @@ async def restore_backup(file: UploadFile = File(...)):
             if source_file.read(16) != b"SQLite format 3\x00":
                 raise HTTPException(415, "Файл не является SQLite-базой Ember RPG.")
 
-        with sqlite3.connect(str(uploaded), timeout=20) as check:
+        with closing(sqlite3.connect(str(uploaded), timeout=20)) as check:
             integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
             tables = {
                 row[0]
@@ -1571,13 +1574,13 @@ async def restore_backup(file: UploadFile = File(...)):
 
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
         pre_restore = DB_PATH.parent / f"EmberRPG-pre-restore-{timestamp}.sqlite3"
-        with sqlite3.connect(str(DB_PATH), timeout=20) as source:
-            with sqlite3.connect(str(pre_restore), timeout=20) as target:
+        with closing(sqlite3.connect(str(DB_PATH), timeout=20)) as source:
+            with closing(sqlite3.connect(str(pre_restore), timeout=20)) as target:
                 source.backup(target)
 
         try:
-            with sqlite3.connect(str(uploaded), timeout=20) as source:
-                with sqlite3.connect(str(DB_PATH), timeout=20) as target:
+            with closing(sqlite3.connect(str(uploaded), timeout=20)) as source:
+                with closing(sqlite3.connect(str(DB_PATH), timeout=20)) as target:
                     source.backup(target)
             with db() as conn:
                 if "generation_locks" in {
@@ -1595,8 +1598,8 @@ async def restore_backup(file: UploadFile = File(...)):
                 restore_error.__class__.__name__,
             )
             try:
-                with sqlite3.connect(str(pre_restore), timeout=20) as source:
-                    with sqlite3.connect(str(DB_PATH), timeout=20) as target:
+                with closing(sqlite3.connect(str(pre_restore), timeout=20)) as source:
+                    with closing(sqlite3.connect(str(DB_PATH), timeout=20)) as target:
                         source.backup(target)
             except sqlite3.Error as rollback_error:
                 logger.critical(
