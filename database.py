@@ -297,6 +297,9 @@ def _ensure_column(conn: sqlite3.Connection, table: str, column: str, declaratio
 
 
 def init_db() -> None:
+    from migrations import backup_before_migrations
+
+    backup_before_migrations(DB_PATH)
     with db() as conn:
         # Journal mode is persistent in SQLite. Set it during initialization,
         # not on every connection opened by routine API requests.
