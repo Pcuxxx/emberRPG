@@ -3,6 +3,7 @@
 ### Runtime diagnostics
 - Configure a readable timestamped console log for launcher, Uvicorn and Ember runtime messages.
 - Log local HTTP method/path/status/timing and the startup health ping. Query strings, request bodies, roleplay text and secrets are deliberately excluded.
+- Log explicit provider connection checks with host, model, HTTP status and latency, without printing endpoint paths or credentials.
 - Log generation start, first visible model text, completion, token/cache usage, cancellation, retry and failures.
 
 ### Chat presentation
