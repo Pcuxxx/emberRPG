@@ -858,14 +858,14 @@
       } catch (error) { toast(error.message, 'error'); button.disabled = false; }
     });
 
-    $('[data-game-add]').forEach(button => button.addEventListener('click', () => openGameEntryModal(button.dataset.gameAdd)));
-    $('[data-game-edit]').forEach(button => button.addEventListener('click', () => {
+    $$('[data-game-add]').forEach(button => button.addEventListener('click', () => openGameEntryModal(button.dataset.gameAdd)));
+    $$('[data-game-edit]').forEach(button => button.addEventListener('click', () => {
       const type = button.dataset.gameEdit;
       const collections = { stat: 'stats', item: 'inventory', relationship: 'relationships', event: 'events' };
       const entry = state.gameState?.[collections[type]]?.find(value => value.id === button.dataset.id);
       if (entry) openGameEntryModal(type, entry);
     }));
-    $('[data-game-delete]').forEach(button => button.addEventListener('click', async () => {
+    $$('[data-game-delete]').forEach(button => button.addEventListener('click', async () => {
       const collection = button.dataset.gameDelete;
       const id = button.dataset.id;
       const labels = { stats: 'показатель', inventory: 'предмет', relationships: 'отношение', events: 'запись журнала' };

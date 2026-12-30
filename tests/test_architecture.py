@@ -323,6 +323,12 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         self.client.post(f"/api/chats/{chat['id']}/state/stats", json={
             "name": "HP", "value": "12 / 20", "category": "Ресурсы",
         })
+        saved_state = self.client.get(f"/api/chats/{chat['id']}/state").json()
+        self.assertEqual(saved_state["state"]["location"], "Башня у реки")
+        serialized_state = app.game_state_context(saved_state)
+        self.assertIn("SCENE STATE (JSON DATA)", serialized_state)
+        self.assertIn("Башня у реки", serialized_state)
+        self.assertIn('"name":"HP"', serialized_state)
         captured = {}
 
         async def fake_stream(_provider, messages, _generation):
@@ -337,9 +343,10 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         self.assertEqual(response.status_code, 200)
         state_messages = [
             message for message in captured["messages"]
-            if message["role"] == "system" and "КАНОНИЧЕСКОЕ ИГРОВОЕ СОСТОЯНИЕ" in message["content"]
+            if message["role"] == "system" and "SCENE STATE (JSON DATA)" in message["content"]
         ]
-        self.assertEqual(len(state_messages), 1)
+        debug_context = "\\n".join(f"{message.get('role')}: {message.get('content', '')[:300]}" for message in captured["messages"])
+        self.assertEqual(len(state_messages), 1, debug_context)
         self.assertIn("Башня у реки", state_messages[0]["content"])
         self.assertIn('"name":"HP"', state_messages[0]["content"])
         self.assertIn('"value":"12 / 20"', state_messages[0]["content"])
