@@ -1,0 +1,17 @@
+{
+  "include": [
+    "context_builder.py",
+    "database.py",
+    "generation_manager.py",
+    "migrations.py",
+    "providers.py",
+    "run.py"
+  ],
+  "pythonVersion": "3.11",
+  "typeCheckingMode": "basic",
+  "reportMissingTypeStubs": "none",
+  "reportUnknownMemberType": "none",
+  "reportUnknownArgumentType": "none",
+  "reportUnknownVariableType": "none",
+  "reportUnknownParameterType": "none"
+}
