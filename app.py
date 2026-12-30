@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import httpx
 import re
 import secrets
 import time
@@ -19,7 +20,17 @@ from pydantic import BaseModel, Field
 
 from context_builder import build_context, memory_snapshot, messages_to_summarize, save_memory
 from database import DND_PROMPTS, MODES, ROLEPLAY_PROMPTS, db, init_db, new_id, row_dict, utc_now
-from providers import complete_text, fetch_models, safe_provider, stream_completion_events, test_provider
+from providers import (
+    ProviderHTTPError,
+    complete_text,
+    create_http_client,
+    fetch_models,
+    safe_provider,
+    set_shared_http_client,
+    stream_completion_events,
+    test_provider,
+)
+from generation_manager import claim_generation, recover_stale_generations, release_generation
 from advanced_features import build_advanced_context, init_advanced_db, router as advanced_router
 from security import encrypt_secret
 from google_translate import translate_with_google
@@ -36,13 +47,21 @@ async def lifespan(_: FastAPI):
     started = time.perf_counter()
     init_db()
     init_advanced_db()
+    recovered = recover_stale_generations()
+    http_client = create_http_client()
+    set_shared_http_client(http_client)
     logger.info(
-        "STARTUP ready | version=%s | database=ready | elapsed=%.1f ms",
+        "STARTUP ready | version=%s | database=ready | recovered_streams=%d | http_pool=ready | elapsed=%.1f ms",
         VERSION,
+        recovered,
         (time.perf_counter() - started) * 1000,
     )
-    yield
-    logger.info("SHUTDOWN requested")
+    try:
+        yield
+    finally:
+        set_shared_http_client(None)
+        await http_client.aclose()
+        logger.info("SHUTDOWN complete | http_pool=closed")
 
 
 app = FastAPI(title="Ember RPG", version=VERSION, docs_url=None, redoc_url=None, lifespan=lifespan)
@@ -1516,15 +1535,18 @@ async def send_message(chat_id: str, item: SendInput):
 
     now = utc_now()
     user_message_id = new_id()
-    with db() as conn:
-        conn.execute("INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)", (user_message_id, chat_id, "user", text, "complete", now))
-        if provider_id:
-            conn.execute("UPDATE chats SET provider_id=?,updated_at=? WHERE id=?", (provider_id, now, chat_id))
 
     if dice is not None:
         assistant_id = new_id()
         with db() as conn:
-            conn.execute("INSERT INTO messages(id,chat_id,role,content,status,model,created_at) VALUES(?,?,?,?,?,?,?)", (assistant_id, chat_id, "assistant", dice["text"], "complete", "Dice roller", utc_now()))
+            conn.execute(
+                "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                (user_message_id, chat_id, "user", text, "complete", now),
+            )
+            conn.execute(
+                "INSERT INTO messages(id,chat_id,role,content,status,model,created_at) VALUES(?,?,?,?,?,?,?)",
+                (assistant_id, chat_id, "assistant", dice["text"], "complete", "Dice roller", utc_now()),
+            )
             conn.execute("UPDATE chats SET updated_at=? WHERE id=?", (utc_now(), chat_id))
         async def dice_stream():
             yield f"event: delta\ndata: {json.dumps({'text': dice['text']}, ensure_ascii=False)}\n\n"
@@ -1567,11 +1589,10 @@ async def send_message(chat_id: str, item: SendInput):
         chat_id=chat_id, mode=mode, character=character, campaign=campaign,
         current_message=text, global_settings=setting_map(), mode_settings=config,
         extra_context=recorded_state,
+        pending_user_message=text,
     )
     provider["cacheable_system_blocks"] = int(context_metrics.get("cacheable_system_blocks", 0))
     if context_metrics.get("over_budget"):
-        with db() as conn:
-            conn.execute("DELETE FROM messages WHERE id=?", (user_message_id,))
         raise HTTPException(400, "Фиксированные промты и контекст превышают лимит. Сократи карточку, лорбук или увеличь бюджет контекста в настройках режима.")
 
     generation = {
@@ -1583,9 +1604,26 @@ async def send_message(chat_id: str, item: SendInput):
     if isinstance(advanced_params, dict):
         generation.update(advanced_params)
     assistant_id = new_id()
+    generation_id = new_id()
     started = time.perf_counter()
     with db() as conn:
-        conn.execute("INSERT INTO messages(id,chat_id,role,content,status,model,provider_id,created_at) VALUES(?,?,?,?,?,?,?,?)", (assistant_id, chat_id, "assistant", "", "streaming", provider["model"], provider["id"], utc_now()))
+        if not claim_generation(
+            conn,
+            chat_id=chat_id,
+            generation_id=generation_id,
+            message_id=assistant_id,
+        ):
+            raise HTTPException(409, "В этой сцене уже выполняется генерация. Дождись её завершения или останови текущий ответ.")
+        conn.execute(
+            "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+            (user_message_id, chat_id, "user", text, "complete", now),
+        )
+        if provider_id:
+            conn.execute("UPDATE chats SET provider_id=?,updated_at=? WHERE id=?", (provider_id, now, chat_id))
+        conn.execute(
+            "INSERT INTO messages(id,chat_id,role,content,status,model,provider_id,created_at) VALUES(?,?,?,?,?,?,?,?)",
+            (assistant_id, chat_id, "assistant", "", "streaming", provider["model"], provider["id"], utc_now()),
+        )
 
     logger.info(
         "GENERATION START | chat=%s | provider=%s | protocol=%s | model=%s | messages=%d | input≈%s tokens",
@@ -1616,26 +1654,53 @@ async def send_message(chat_id: str, item: SendInput):
                 chunks = attempt_chunks  # preserve partial text if this stream fails or is cancelled
                 attempt_usage: dict[str, Any] = {}
                 attempt_model = provider["model"]
-                async for event in stream_completion_events(provider, prompt_messages, generation):
-                    kind = event.get("type")
-                    if kind == "delta":
-                        delta = str(event.get("text", ""))
-                        if delta:
-                            attempt_chunks.append(delta)
-                            if first_text_token_ms is None and delta.strip():
-                                first_text_token_ms = (time.perf_counter() - started) * 1000
-                                logger.info(
-                                    "GENERATION FIRST TEXT | chat=%s | model=%s | %.1f ms",
-                                    chat_id[:8],
-                                    attempt_model,
-                                    first_text_token_ms,
-                                )
-                            yield f"event: delta\ndata: {json.dumps({'text': delta}, ensure_ascii=False)}\n\n"
-                    elif kind == "usage":
-                        attempt_usage.update(event.get("usage", {}))
-                    elif kind == "meta":
-                        attempt_model = str(event.get("model") or attempt_model)
-                        yield f"event: meta\ndata: {json.dumps({'model': attempt_model}, ensure_ascii=False)}\n\n"
+                try:
+                    async for event in stream_completion_events(provider, prompt_messages, generation):
+                        kind = event.get("type")
+                        if kind == "delta":
+                            delta = str(event.get("text", ""))
+                            if delta:
+                                attempt_chunks.append(delta)
+                                if first_text_token_ms is None and delta.strip():
+                                    first_text_token_ms = (time.perf_counter() - started) * 1000
+                                    logger.info(
+                                        "GENERATION FIRST TEXT | chat=%s | model=%s | %.1f ms",
+                                        chat_id[:8],
+                                        attempt_model,
+                                        first_text_token_ms,
+                                    )
+                                yield f"event: delta\\ndata: {json.dumps({'text': delta}, ensure_ascii=False)}\\n\\n"
+                        elif kind == "usage":
+                            attempt_usage.update(event.get("usage", {}))
+                        elif kind == "meta":
+                            attempt_model = str(event.get("model") or attempt_model)
+                            yield f"event: meta\\ndata: {json.dumps({'model': attempt_model}, ensure_ascii=False)}\\n\\n"
+                except (ProviderHTTPError, httpx.TransportError) as provider_error:
+                    retryable_status = (
+                        isinstance(provider_error, ProviderHTTPError)
+                        and provider_error.status_code in {429, 500, 502, 503, 504}
+                    )
+                    retryable_transport = isinstance(provider_error, httpx.TransportError)
+                    if attempt != 0 or attempt_chunks or not (retryable_status or retryable_transport):
+                        raise
+                    retry_after = provider_error.retry_after if isinstance(provider_error, ProviderHTTPError) else None
+                    delay = min(4.0, max(0.5, retry_after if retry_after is not None else 0.8))
+                    logger.warning(
+                        "GENERATION RETRY | chat=%s | cause=%s | delay=%.2f s",
+                        chat_id[:8],
+                        f"HTTP {provider_error.status_code}" if isinstance(provider_error, ProviderHTTPError) else provider_error.__class__.__name__,
+                        delay,
+                    )
+                    yield (
+                        "event: status\\ndata: "
+                        + json.dumps(
+                            {"message": f"Провайдер временно недоступен. Повторяю запрос через {delay:.1f} с…"},
+                            ensure_ascii=False,
+                        )
+                        + "\\n\\n"
+                    )
+                    await asyncio.sleep(delay)
+                    continue
 
                 attempt_text = "".join(attempt_chunks).strip()
                 if attempt_text:
@@ -1763,6 +1828,8 @@ async def send_message(chat_id: str, item: SendInput):
                     (failure_text, int((time.perf_counter() - started) * 1000), assistant_id),
                 )
             yield f"event: error\ndata: {json.dumps({'message': error_text}, ensure_ascii=False)}\n\n"
+        finally:
+            release_generation(chat_id, generation_id)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"})
 
