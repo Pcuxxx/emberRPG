@@ -39,10 +39,13 @@ def claim_generation(
             content=CASE WHEN trim(content)='' THEN
                 'Генерация прервана: срок блокировки истёк.'
             ELSE content END
-        WHERE status='streaming'
-          AND id IN (
-              SELECT message_id FROM generation_locks
-              WHERE chat_id=? AND (heartbeat_at IS NULL OR heartbeat_at < ?)
+        WHERE chat_id=?
+          AND status='streaming'
+          AND NOT EXISTS (
+              SELECT 1 FROM generation_locks AS lease
+              WHERE lease.message_id=messages.id
+                AND lease.heartbeat_at IS NOT NULL
+                AND lease.heartbeat_at >= ?
           )
         """,
         (chat_id, cutoff),

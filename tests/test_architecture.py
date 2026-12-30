@@ -290,6 +290,33 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
         self.assertIn("остановки Ember RPG", message["content"])
         self.assertEqual(leases, 0)
 
+    def test_new_generation_reclaims_an_orphaned_stream_without_a_lease(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Orphaned stream", "roleplay", now, now),
+            )
+            conn.execute(
+                "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                ("orphan-stream", chat_id, "assistant", "Partial orphan", "streaming", now),
+            )
+            self.assertTrue(claim_generation(
+                conn, chat_id=chat_id, generation_id="new-generation", message_id="new-stream"
+            ))
+        with database.db() as conn:
+            orphan = conn.execute(
+                "SELECT status,content FROM messages WHERE id='orphan-stream'"
+            ).fetchone()
+            fresh = conn.execute(
+                "SELECT COUNT(*) FROM generation_locks WHERE generation_id='new-generation'"
+            ).fetchone()[0]
+        self.assertEqual(orphan["status"], "interrupted")
+        self.assertEqual(orphan["content"], "Partial orphan")
+        self.assertEqual(fresh, 1)
+        release_generation(chat_id, "new-generation")
+
     def test_new_generation_reclaims_an_expired_scene_lease(self):
         now = database.utc_now()
         chat_id = database.new_id()
