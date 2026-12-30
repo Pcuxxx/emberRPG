@@ -1,3 +1,23 @@
+## 0.7.5 — 2026-12-30
+
+### Runtime diagnostics
+- Configure a readable timestamped console log for launcher, Uvicorn and Ember runtime messages.
+- Log local HTTP method/path/status/timing and the startup health ping. Query strings, request bodies, roleplay text and secrets are deliberately excluded.
+- Log generation start, first visible model text, completion, token/cache usage, cancellation, retry and failures.
+
+### Chat presentation
+- Add a paced text-reveal animation at approximately 58 characters per second with short punctuation pauses. The saved response remains the exact provider output.
+- Replace text-initial avatars with small inline SVG symbols for the player, narrator and dice roller.
+- Integrate the copy action as a compact icon-and-label control with a copied state and a fallback for browsers without Clipboard API access.
+
+### Reliability
+- Retry a provider stream once when it completes without any non-whitespace text.
+- If the retry is also empty, persist a visible failed status rather than a blank completed response.
+- Preserve partial text if a provider stream fails or is cancelled after sending content.
+
+### Validation
+- Add tests for empty-stream retry, privacy-safe request logs, launcher diagnostics, streaming UI controls and asset versioning.
+
 ## 0.7.4 — 2026-12-30
 
 ### Fixed
