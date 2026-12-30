@@ -19,7 +19,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${GITHUB_SHA_MESSAGE#Release }"
+          RELEASE_SUBJECT="${GITHUB_SHA_MESSAGE%%$'\n'*}"
+          TAG="${RELEASE_SUBJECT#Release }"
           TAG="${TAG%% *}"
           if [[ ! "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Invalid release tag: $TAG" >&2
