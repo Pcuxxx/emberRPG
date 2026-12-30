@@ -99,6 +99,10 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
                 ("D&D · Dungeon Master role", old_dnd, "D&D · Роль ведущего"),
             )
             conn.execute(
+                "DELETE FROM prompt_blocks WHERE mode='roleplay' AND name=?",
+                ("Ролевая игра · Взрослые темы и границы",),
+            )
+            conn.execute(
                 "UPDATE settings SET value='2' WHERE key='prompt_seed_version'"
             )
 
@@ -120,6 +124,7 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
         self.assertNotIn("You are a collaborative", roleplay["Ролевая игра · Основной рассказчик"])
         self.assertEqual(roleplay["Ролевая игра · Агентность игрока"], "My custom agency rules must stay untouched.")
         self.assertIn("Ты — ведущий и нейтральный арбитр", dnd["D&D · Роль ведущего"])
+        self.assertNotIn("Ролевая игра · Взрослые темы и границы", roleplay)
         self.assertEqual(version, "3")
 
     def test_default_system_prompt_bodies_use_russian_except_context_variables(self):
