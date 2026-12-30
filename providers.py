@@ -263,7 +263,7 @@ async def test_provider(provider: dict[str, Any]) -> dict[str, Any]:
     host = urlsplit(url).hostname or "unknown"
     logger.info(
         "PROVIDER PING START | provider=%s | protocol=%s | host=%s | model=%s",
-        provider.get("name") or provider.get("id", "unknown"),
+        str(provider.get("id") or "unknown")[:8],
         protocol,
         host,
         provider["model"],
@@ -278,7 +278,7 @@ async def test_provider(provider: dict[str, Any]) -> dict[str, Any]:
             response_model = body.get("model", provider["model"]) if isinstance(body, dict) else provider["model"]
             logger.info(
                 "PROVIDER PING OK | provider=%s | model=%s | HTTP %d | %.1f ms",
-                provider.get("name") or provider.get("id", "unknown"),
+                str(provider.get("id") or "unknown")[:8],
                 response_model,
                 response.status_code,
                 elapsed_ms,
@@ -292,7 +292,7 @@ async def test_provider(provider: dict[str, Any]) -> dict[str, Any]:
             }
         logger.warning(
             "PROVIDER PING FAILED | provider=%s | host=%s | HTTP %d | %.1f ms",
-            provider.get("name") or provider.get("id", "unknown"),
+            str(provider.get("id") or "unknown")[:8],
             host,
             response.status_code,
             elapsed_ms,
@@ -301,7 +301,7 @@ async def test_provider(provider: dict[str, Any]) -> dict[str, Any]:
     except httpx.TimeoutException:
         logger.warning(
             "PROVIDER PING TIMEOUT | provider=%s | host=%s | %.1f ms",
-            provider.get("name") or provider.get("id", "unknown"),
+            str(provider.get("id") or "unknown")[:8],
             host,
             (time.perf_counter() - ping_started) * 1000,
         )
@@ -309,7 +309,7 @@ async def test_provider(provider: dict[str, Any]) -> dict[str, Any]:
     except httpx.RequestError as exc:
         logger.warning(
             "PROVIDER PING ERROR | provider=%s | host=%s | type=%s | %.1f ms",
-            provider.get("name") or provider.get("id", "unknown"),
+            str(provider.get("id") or "unknown")[:8],
             host,
             exc.__class__.__name__,
             (time.perf_counter() - ping_started) * 1000,
@@ -318,7 +318,7 @@ async def test_provider(provider: dict[str, Any]) -> dict[str, Any]:
     except ValueError:
         logger.warning(
             "PROVIDER PING INVALID JSON | provider=%s | host=%s | %.1f ms",
-            provider.get("name") or provider.get("id", "unknown"),
+            str(provider.get("id") or "unknown")[:8],
             host,
             (time.perf_counter() - ping_started) * 1000,
         )
