@@ -1,3 +1,15 @@
+## 0.7.4 — 2026-12-30
+
+### Fixed
+- Prevent the encounter tracker from reading `current_index` when a scene has no active encounter.
+- Clear stale encounter state when the selected scene has no encounters.
+- Define the missing 5-column and 7-column grid spans used by the history and knowledge pages.
+- Collapse all split grid layouts to a single column at tablet/mobile widths.
+
+### Validation
+- Add regression tests for null encounter state and every grid span used by advanced pages.
+- Advance the asset cache-busting version to 0.7.4.
+
 ## 0.7.3 — 2026-12-30
 
 ### Changed
