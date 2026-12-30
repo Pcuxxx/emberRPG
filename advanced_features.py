@@ -283,6 +283,77 @@ def _default_sheet(character: dict[str, Any] | None = None) -> dict[str, Any]:
     }
 
 
+
+DND5E_POINT_BUY_COSTS = {8: 0, 9: 1, 10: 2, 11: 3, 12: 4, 13: 5, 14: 7, 15: 9}
+DND5E_ABILITY_KEYS = ("str", "dex", "con", "int", "wis", "cha")
+DND5E_PRIMARY_ABILITIES = {
+    "barbarian": "Strength", "варвар": "Strength",
+    "bard": "Charisma", "бард": "Charisma",
+    "cleric": "Wisdom", "жрец": "Wisdom",
+    "druid": "Wisdom", "друид": "Wisdom",
+    "fighter": "Strength or Dexterity", "воин": "Strength or Dexterity",
+    "monk": "Dexterity and Wisdom", "монах": "Dexterity and Wisdom",
+    "paladin": "Strength and Charisma", "паладин": "Strength and Charisma",
+    "ranger": "Dexterity and Wisdom", "следопыт": "Dexterity and Wisdom",
+    "rogue": "Dexterity", "плут": "Dexterity",
+    "sorcerer": "Charisma", "чародей": "Charisma",
+    "warlock": "Charisma", "колдун": "Charisma",
+    "wizard": "Intelligence", "волшебник": "Intelligence",
+    "artificer": "Intelligence", "изобретатель": "Intelligence",
+}
+
+
+def _validate_dnd5e_point_buy(value: Any) -> tuple[dict[str, int], dict[str, int]]:
+    if not isinstance(value, dict) or set(value) != set(DND5E_ABILITY_KEYS):
+        raise ValueError("Нужны ровно шесть характеристик: str, dex, con, int, wis, cha.")
+    scores: dict[str, int] = {}
+    costs: dict[str, int] = {}
+    for key in DND5E_ABILITY_KEYS:
+        score = value[key]
+        if isinstance(score, bool) or not isinstance(score, int) or score not in DND5E_POINT_BUY_COSTS:
+            raise ValueError(f"{key.upper()} должна быть целым числом от 8 до 15.")
+        scores[key] = score
+        costs[key] = DND5E_POINT_BUY_COSTS[score]
+    spent = sum(costs.values())
+    if spent != 27:
+        raise ValueError(f"Распределено {spent} из 27 очков. Нужно потратить ровно 27.")
+    return scores, costs
+
+
+def _normalise_ability_generation(value: Any, abilities: dict[str, int]) -> dict[str, Any] | None:
+    if not isinstance(value, dict) or value.get("method") != "dnd5e_point_buy_27":
+        return None
+    try:
+        scores, costs = _validate_dnd5e_point_buy(value.get("scores"))
+    except ValueError:
+        return None
+    if scores != abilities or value.get("points_spent") != 27:
+        return None
+    rationale = value.get("rationale")
+    if not isinstance(rationale, dict) or any(
+        not isinstance(rationale.get(key), str) or not rationale[key].strip()
+        for key in DND5E_ABILITY_KEYS
+    ):
+        return None
+    return {
+        "method": "dnd5e_point_buy_27",
+        "ruleset": "D&D 5e · Point Buy",
+        "points_spent": 27,
+        "scores": scores,
+        "point_costs": costs,
+        "rationale": {key: str(rationale[key]).strip()[:450] for key in DND5E_ABILITY_KEYS},
+        "summary": str(value.get("summary") or "")[:900],
+        "model": str(value.get("model") or "")[:160],
+        "generated_at": str(value.get("generated_at") or "")[:40],
+    }
+
+
+class AbilityGenerationInput(BaseModel):
+    provider_id: str | None = None
+    chat_id: str | None = None
+
+
+def _normalise_sheet(value: dict[str, Any], character: dict[str, Any] | None = None) -> dict[str, Any]:
 def _normalise_sheet(value: dict[str, Any], character: dict[str, Any] | None = None) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise HTTPException(400, "Лист персонажа должен быть JSON-объектом.")
