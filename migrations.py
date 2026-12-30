@@ -56,7 +56,12 @@ def backup_before_migrations(db_path: Path) -> Path | None:
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 )
             }
-            if "chats" not in tables or source.execute("SELECT COUNT(*) FROM chats").fetchone()[0] == 0:
+            candidate_tables = ("chats", "providers", "characters", "campaigns", "prompt_blocks", "settings")
+            has_user_data = any(
+                table in tables and source.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+                for table in candidate_tables
+            )
+            if not has_user_data:
                 return None
             if "schema_migrations" in tables:
                 current = source.execute(
