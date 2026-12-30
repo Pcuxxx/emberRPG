@@ -45,12 +45,15 @@ ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 VERSION = "0.8.1"
 logger = logging.getLogger("ember")
+# Keep background lease timers isolated from tests or subsystems that patch
+# asyncio.sleep to accelerate provider retry/backoff paths.
+_background_sleep = asyncio.sleep
 
 
 async def _generation_heartbeat(chat_id: str, generation_id: str) -> None:
     """Renew a generation lease while its streaming response is alive."""
     while True:
-        await asyncio.sleep(HEARTBEAT_INTERVAL_SECONDS)
+        await _background_sleep(HEARTBEAT_INTERVAL_SECONDS)
         try:
             if not touch_generation(chat_id, generation_id):
                 return
@@ -65,7 +68,7 @@ async def _generation_heartbeat(chat_id: str, generation_id: str) -> None:
 async def _generation_lease_reaper() -> None:
     """Periodically recover only streams whose heartbeat has expired."""
     while True:
-        await asyncio.sleep(30)
+        await _background_sleep(30)
         try:
             recovered = recover_stale_generations()
             if recovered:
