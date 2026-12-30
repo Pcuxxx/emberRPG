@@ -1684,7 +1684,7 @@ async def send_message(chat_id: str, item: SendInput):
                     if attempt != 0 or attempt_chunks or not (retryable_status or retryable_transport):
                         raise
                     retry_after = provider_error.retry_after if isinstance(provider_error, ProviderHTTPError) else None
-                    delay = min(4.0, max(0.5, retry_after if retry_after is not None else 0.8))
+                    delay = min(30.0, max(0.5, retry_after if retry_after is not None else 0.8))
                     logger.warning(
                         "GENERATION RETRY | chat=%s | cause=%s | delay=%.2f s",
                         chat_id[:8],
