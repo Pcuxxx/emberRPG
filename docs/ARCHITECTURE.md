@@ -8,8 +8,10 @@ FastAPI (app.py)
   ├─ Scene / Campaign / Prompt / Memory APIs
   ├─ advanced_features.py: scoped state, sheets, NPCs, encounters,
   │                       proposals, history branches, knowledge, backup
-  ├─ providers.py: OpenAI-compatible / Anthropic / Gemini
-  ├─ context_builder.py: prompt stack, memory, recall, lorebook, recent history
+  ├─ providers.py: OpenAI-compatible / Anthropic / Gemini + shared HTTP pool
+  ├─ context_builder.py: bounded history tail, memory cursor, BM25 recall and lorebook
+  ├─ generation_manager.py: scene leases and stale-stream recovery
+  ├─ migrations.py: versioned schema migrations and pre-migration snapshots
   └─ SQLite (database.py)
        ├─ providers, characters, campaigns, chats, messages
        ├─ prompts, lore, settings, per-scene memory
@@ -28,10 +30,22 @@ FastAPI (app.py)
 - `providers.py` — авторизация, модели, API payloads, streaming, provider prompt caching и usage метрики cache read/write.
 - `context_builder.py` — недавняя история, сводка, BM25-recall с дедупликацией, lorebook, стабильный префикс и бюджеты контекста.
 - `advanced_features.py` — отдельный FastAPI router для долгоживущего состояния мира, листов персонажей, группы, NPC, столкновений, AI-предложений, ветвей истории, scoped lore, документов, галереи и резервных копий.
-- `database.py` — базовая SQLite-схема, миграции и стандартные промты.
+- `database.py` — базовая SQLite-схема, соединения и стандартные промты.
+- `migrations.py` — последовательные аддитивные миграции с контрольной таблицей, PRAGMA user_version и автоматическим снимком базы перед обновлением.
+- `generation_manager.py` — атомарная блокировка генерации на сцену и перевод зависших потоков в interrupted при следующем запуске.
 - `static/` — основной интерфейс и отдельная страница расширенного рабочего пространства без frontend build step.
 - `docs/` — руководство пользователя и сведения об архитектуре.
 
+
+## Runtime и производительность
+
+FastAPI lifespan открывает один общий `httpx.AsyncClient` с ограниченным пулом соединений и закрывает его при остановке. Провайдеры используют общий пул; прямые вызовы вне lifespan получают короткоживущий fallback-клиент.
+
+Сборщик контекста читает только заданный хвост истории (при нулевом лимите действует предохранительный предел 5000 сообщений), а поиск старых фрагментов выполняется через FTS5/BM25. Сводка памяти выбирает только сообщения после сохранённого курсора. Полная история остаётся в SQLite и доступна экспорту.
+
+Одна сцена может иметь только одну активную генерацию. Lease хранится в SQLite, освобождается в `finally`, а зависшие `streaming`-сообщения восстанавливаются при старте. Временные HTTP 429/5xx и транспортные ошибки повторяются один раз только до первого текстового фрагмента; частичный ответ не отправляется повторно.
+
+CI запускает Ruff, Pyright, Python/JavaScript-проверки и Playwright Chromium smoke tests на нескольких размерах окна.
 ## Области состояния и контекст
 
 Данные разделены по владельцу:
@@ -52,7 +66,7 @@ FastAPI (app.py)
 
 История ветвится снимками сообщений. При переключении ветки текущая переписка сохраняется, а сводка памяти очищается, чтобы не переносить факты из альтернативного будущего. Повторная генерация восстанавливает состояние до исходной реплики игрока и отправляет её ровно один раз.
 
-Резервная копия формируется согласованным SQLite backup snapshot. Восстановление сначала проверяет заголовок, целостность и обязательные таблицы, затем заменяет базу. Локальный ключ шифрования API-ключей хранится отдельно от SQLite-файла.
+Резервная копия формируется SQLite backup API на временный файл и отдаётся как потоковый FileResponse. Восстановление загружает файл порциями, проверяет целостность и обязательные таблицы, сохраняет постоянный pre-restore snapshot, затем заменяет базу через backup API. При ошибке выполняется восстановление прежней базы. Активная генерация блокирует восстановление. Локальный ключ шифрования API-ключей хранится отдельно от SQLite-файла.
 
 ## Доверие и секреты
 
