@@ -268,6 +268,7 @@ def _default_sheet(character: dict[str, Any] | None = None) -> dict[str, Any]:
         "experience": 0,
         "proficiency_bonus": 2,
         "abilities": {"str": 10, "dex": 10, "con": 10, "int": 10, "wis": 10, "cha": 10},
+        "ability_generation": None,
         "saving_throws": [],
         "skills": {},
         "hp": {"current": 10, "maximum": 10, "temporary": 0},
@@ -372,6 +373,7 @@ def _normalise_sheet(value: dict[str, Any], character: dict[str, Any] | None = N
     sheet["proficiency_bonus"] = _bounded_int(sheet.get("proficiency_bonus"), 0, 20, "Бонус мастерства")
     abilities = sheet.get("abilities") if isinstance(sheet.get("abilities"), dict) else {}
     sheet["abilities"] = {key: _bounded_int(abilities.get(key, 10), 1, 30, f"Характеристика {key.upper()}") for key in ("str", "dex", "con", "int", "wis", "cha")}
+    sheet["ability_generation"] = _normalise_ability_generation(sheet.get("ability_generation"), sheet["abilities"])
     hp = sheet.get("hp") if isinstance(sheet.get("hp"), dict) else {}
     hp_max = _bounded_int(hp.get("maximum", 10), 1, 100000, "Максимум HP")
     sheet["hp"] = {
