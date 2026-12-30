@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 import tempfile
@@ -876,10 +877,14 @@ class APIIntegrationTests(TemporaryDatabaseCase):
     def test_http_client_is_reused_during_app_lifespan_and_closed_afterwards(self):
         self.assertIsNotNone(providers._shared_http_client)
         self.assertFalse(providers._shared_http_client.is_closed)
-        client = providers._shared_http_client
-        providers.set_shared_http_client(None)
-        self.assertIsNone(providers._shared_http_client)
-        providers.set_shared_http_client(client)
+        shared = providers._shared_http_client
+
+        async def resolve_client():
+            async with providers.http_client_scope() as client:
+                return client
+
+        resolved = asyncio.run(resolve_client())
+        self.assertIs(resolved, shared)
 
     def test_backup_export_streams_sqlite_and_restore_keeps_pre_restore_snapshot(self):
         self.client.post("/api/chats", json={"mode": "roleplay", "title": "Backup target"})
