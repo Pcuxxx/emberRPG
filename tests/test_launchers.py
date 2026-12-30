@@ -42,6 +42,20 @@ class LauncherTests(unittest.TestCase):
         )
         self.assertEqual(bad, [])
 
+    def test_game_systems_entry_previews_its_tool_count_and_scope(self):
+        html = (ROOT / "static/index.html").read_text(encoding="utf-8")
+        self.assertIn('class="nav-item nav-item--feature"', html)
+        self.assertIn('aria-label="Игровые системы, 10 инструментов"', html)
+        self.assertIn("Листы · NPC · бои · лор", html)
+        self.assertIn('<span class="nav-feature-count">10</span>', html)
+
+    def test_advanced_overview_exposes_all_ten_tool_destinations(self):
+        source = (ROOT / "static/advanced.js").read_text(encoding="utf-8")
+        for destination in ("state", "characters", "npcs", "lore", "knowledge", "encounter", "proposals", "history", "context", "backup"):
+            self.assertIn(f"data-go=\"{destination}\"", source)
+        self.assertIn("Все инструменты раздела", source)
+        self.assertIn("10 инструментов", source)
+
     def test_api_profile_save_uses_html_form_for_checkbox_and_blocks_duplicate_submit(self):
         source = (ROOT / "static/app.js").read_text(encoding="utf-8")
         handler = source.split("async function saveApiProfile(event) {", 1)[1].split(
