@@ -206,8 +206,8 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("RPG workspace", response.text)
         self.assertIn("v0.4.3", response.text)
-        self.assertIn("/static/icon.svg?v=0.4.2", response.text)
-        self.assertIn("/static/styles.css?v=0.4.2", response.text)
+        self.assertIn("/static/icon.svg?v=0.4.3", response.text)
+        self.assertIn("/static/styles.css?v=0.4.3", response.text)
 
     def test_roleplay_and_dnd_chats_use_separate_modes(self):
         roleplay = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Scene"})
