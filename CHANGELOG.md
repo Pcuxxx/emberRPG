@@ -1,3 +1,27 @@
+## 0.8.0 — 2026-12-30
+
+### Performance
+- Reuse one lifespan-managed HTTPX client with bounded connection pooling across provider tests, model catalogues, streaming generation and maintenance requests.
+- Load only the configured recent history tail from SQLite instead of materializing an entire scene on each send. A 5,000-message safety cap applies when the recent-message limit is set to unlimited.
+- Summarize only rows after the last stored memory cursor.
+- Cache 512 prepared SQLite statements per connection and add indexes for descending per-chat lookups.
+- Batch typewriter/Markdown DOM updates at 20 FPS instead of recalculating the entire visible message for every single character.
+
+### Reliability and data safety
+- Add versioned, transactional SQLite migration records and `PRAGMA user_version`.
+- Create automatic, integrity-checked database snapshots before pending migrations, retaining the newest three.
+- Add an atomic per-scene generation lease, reject overlapping sends with HTTP 409, release leases on every stream completion path, and mark orphaned streams interrupted at startup.
+- Retry 429, 500, 502, 503, 504 and transport failures once only before the first text fragment. Honor numeric `Retry-After` within a bounded delay; never replay partial output.
+- Export SQLite snapshots to a temporary file and stream the file to the browser.
+- Upload restore files in chunks, validate integrity and required tables, preserve a pre-restore snapshot, reject restore while a generation is active, and roll back if restoration fails.
+
+### Engineering quality
+- Add Playwright Chromium smoke tests for the main and advanced workspaces, uncaught page errors, and horizontal overflow at desktop, tablet and mobile widths.
+- Add Ruff lint and focused Pyright checks to CI.
+- Extract versioned schema migrations and generation lease management into dedicated modules.
+- Add an isolated `EMBER_DATA_DIR` override for reproducible integration/browser tests.
+- Update developer documentation and cache-busting versions to 0.8.0.
+
 ## 0.7.6 — 2026-12-30
 
 ### Fixed
