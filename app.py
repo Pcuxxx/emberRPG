@@ -55,7 +55,7 @@ async def _generation_heartbeat(chat_id: str, generation_id: str) -> None:
     while True:
         await _background_sleep(HEARTBEAT_INTERVAL_SECONDS)
         try:
-            if not touch_generation(chat_id, generation_id):
+            if not await asyncio.to_thread(touch_generation, chat_id, generation_id):
                 return
         except Exception as exc:
             logger.warning(
@@ -70,7 +70,7 @@ async def _generation_lease_reaper() -> None:
     while True:
         await _background_sleep(30)
         try:
-            recovered = recover_stale_generations()
+            recovered = await asyncio.to_thread(recover_stale_generations)
             if recovered:
                 logger.warning("GENERATION LEASE RECOVERY | interrupted=%d", recovered)
         except Exception as exc:
