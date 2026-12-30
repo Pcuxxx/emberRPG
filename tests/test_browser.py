@@ -218,9 +218,52 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertIsNotNone(saved, "Restored character draft was not saved to the backend")
             self.assertEqual(saved["backstory"], backstory)
             self.assertIsNone(page.evaluate("localStorage.getItem('ember:character-draft:new')"))
+
+            # Saved character cards must be reachable and operable without a mouse.
+            card = page.locator("[data-edit-character]").filter(has_text=character_name)
+            self.assertEqual(card.get_attribute("role"), "button")
+            self.assertEqual(card.get_attribute("tabindex"), "0")
+            card.focus()
+            page.keyboard.press("Enter")
+            reopened = page.locator("#character-form")
+            reopened.wait_for(state="visible")
+            self.assertEqual(reopened.locator('input[name="name"]').input_value(), character_name)
+            page.locator("#character-cancel").click()
             self.assertEqual(errors, [])
         finally:
             page.close()
+
+    def test_character_modal_stays_inside_the_viewport_at_responsive_widths(self):
+        for width, height in ((1440, 900), (768, 850), (390, 844)):
+            page, errors = self.new_page(width, height)
+            try:
+                page.goto(self.base_url, wait_until="domcontentloaded")
+                page.locator(".sidebar").wait_for()
+                page.locator('[data-page="characters"]').click()
+                page.locator("#new-character").click()
+                modal = page.locator(".modal")
+                modal.wait_for(state="visible")
+                geometry = page.evaluate("""() => {
+                    const modal = document.querySelector(".modal");
+                    const body = modal?.querySelector(".modal-body");
+                    if (!modal || !body) return null;
+                    const rect = modal.getBoundingClientRect();
+                    return {
+                        viewportWidth: document.documentElement.clientWidth,
+                        viewportHeight: document.documentElement.clientHeight,
+                        left: rect.left, right: rect.right, width: rect.width, height: rect.height,
+                        bodyClientHeight: body.clientHeight, bodyScrollHeight: body.scrollHeight,
+                        bodyOverflowY: getComputedStyle(body).overflowY
+                    };
+                }""")
+                self.assertIsNotNone(geometry)
+                self.assertGreaterEqual(geometry["left"], -1, f"Modal starts outside the viewport at {width}px: {geometry}")
+                self.assertLessEqual(geometry["right"], geometry["viewportWidth"] + 1, f"Modal escapes the viewport at {width}px: {geometry}")
+                self.assertLessEqual(geometry["height"], geometry["viewportHeight"] + 1, f"Modal exceeds the viewport height at {width}px: {geometry}")
+                self.assertIn(geometry["bodyOverflowY"], ("auto", "scroll"), f"Modal body must own vertical scrolling: {geometry}")
+                self.assertEqual(errors, [], f"JavaScript errors at {width}px")
+            finally:
+                page.close()
 
     def test_context_sidebar_toggle_persists_and_global_preferences_apply(self):
         page, errors = self.new_page(width=768, height=850)
