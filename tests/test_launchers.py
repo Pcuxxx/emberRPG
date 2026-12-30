@@ -52,7 +52,7 @@ class LauncherTests(unittest.TestCase):
     def test_advanced_overview_exposes_all_ten_tool_destinations(self):
         source = (ROOT / "static/advanced.js").read_text(encoding="utf-8")
         for destination in ("state", "characters", "npcs", "lore", "knowledge", "encounter", "proposals", "history", "context", "backup"):
-            self.assertIn(f"data-go=\"{destination}\"", source)
+            self.assertIn(f"id: '{destination}'", source)
         self.assertIn("Все инструменты раздела", source)
         self.assertIn("10 инструментов", source)
 
