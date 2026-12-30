@@ -356,7 +356,6 @@ class AbilityGenerationInput(BaseModel):
 
 
 def _normalise_sheet(value: dict[str, Any], character: dict[str, Any] | None = None) -> dict[str, Any]:
-def _normalise_sheet(value: dict[str, Any], character: dict[str, Any] | None = None) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise HTTPException(400, "Лист персонажа должен быть JSON-объектом.")
     if len(json.dumps(value, ensure_ascii=False)) > 24000:
@@ -790,8 +789,6 @@ async def generate_character_abilities(character_id: str, item: AbilityGeneratio
     return {"generation": generation, "usage": result.get("usage") or {}}
 
 
-@router.put("/api/advanced/characters/{character_id}/sheet")
-def put_character_sheet(character_id: str, item: SheetUpdate):
 @router.put("/api/advanced/characters/{character_id}/sheet")
 def put_character_sheet(character_id: str, item: SheetUpdate):
     with db() as conn:
