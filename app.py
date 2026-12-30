@@ -1669,12 +1669,12 @@ async def send_message(chat_id: str, item: SendInput):
                                         attempt_model,
                                         first_text_token_ms,
                                     )
-                                yield f"event: delta\\ndata: {json.dumps({'text': delta}, ensure_ascii=False)}\\n\\n"
+                                yield f"event: delta\ndata: {json.dumps({'text': delta}, ensure_ascii=False)}\n\n"
                         elif kind == "usage":
                             attempt_usage.update(event.get("usage", {}))
                         elif kind == "meta":
                             attempt_model = str(event.get("model") or attempt_model)
-                            yield f"event: meta\\ndata: {json.dumps({'model': attempt_model}, ensure_ascii=False)}\\n\\n"
+                            yield f"event: meta\ndata: {json.dumps({'model': attempt_model}, ensure_ascii=False)}\n\n"
                 except (ProviderHTTPError, httpx.TransportError) as provider_error:
                     retryable_status = (
                         isinstance(provider_error, ProviderHTTPError)
@@ -1692,12 +1692,12 @@ async def send_message(chat_id: str, item: SendInput):
                         delay,
                     )
                     yield (
-                        "event: status\\ndata: "
+                        "event: status\ndata: "
                         + json.dumps(
                             {"message": f"Провайдер временно недоступен. Повторяю запрос через {delay:.1f} с…"},
                             ensure_ascii=False,
                         )
-                        + "\\n\\n"
+                        + "\n\n"
                     )
                     await asyncio.sleep(delay)
                     continue
