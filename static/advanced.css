@@ -240,11 +240,13 @@ tr:last-child td { border-bottom: 0; }
   cursor:pointer;
   transition:border-color .14s,background .14s,transform .14s;
 }
-.tool-directory-card:hover {
+.tool-directory-card:hover:not(:disabled) {
   border-color:#64745e;
   background:#202a21;
   transform:translateY(-1px);
 }
+.tool-directory-card:disabled { opacity:.62; cursor:not-allowed; }
+.tool-directory-card:disabled .tool-directory-arrow { opacity:.25; }
 .tool-directory-card:focus-visible { outline:2px solid rgba(194,141,96,.75); outline-offset:2px; }
 .tool-directory-icon {
   display:grid;
