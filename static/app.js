@@ -298,13 +298,17 @@
     }
     if (globalToggle) {
       globalToggle.hidden = !activePage;
+      globalToggle.classList.toggle('is-collapsed', !visible);
+      globalToggle.setAttribute('aria-controls', 'inspector');
       globalToggle.setAttribute('aria-expanded', String(visible));
       globalToggle.title = visible ? 'Скрыть контекст сцены' : 'Показать контекст сцены';
       globalToggle.setAttribute('aria-label', globalToggle.title);
     }
     if (chatToggle) {
       chatToggle.textContent = visible ? 'Скрыть контекст' : 'Показать контекст';
+      chatToggle.classList.toggle('is-collapsed', !visible);
       chatToggle.setAttribute('aria-expanded', String(visible));
+      chatToggle.setAttribute('aria-controls', 'inspector');
     }
     if (reopenToggle) {
       reopenToggle.hidden = !activePage || visible;
