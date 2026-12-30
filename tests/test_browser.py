@@ -166,6 +166,62 @@ class BrowserSmokeTests(unittest.TestCase):
         finally:
             page.close()
 
+    def test_character_editor_keeps_backdrop_clicks_and_restores_autosaved_draft_after_reload(self):
+        page, errors = self.new_page()
+        character_name = "Playwright Draft Character"
+        backstory = "Raised in the northern watchtower; remembers every winter."
+        try:
+            page.goto(self.base_url, wait_until="domcontentloaded")
+            page.locator(".sidebar").wait_for()
+            page.locator('[data-page="characters"]').click()
+            page.locator("#new-character").click()
+
+            form = page.locator("#character-form")
+            form.locator('input[name="name"]').fill(character_name)
+            form.locator('textarea[name="backstory"]').fill(backstory)
+            page.wait_for_function(
+                "() => (localStorage.getItem('ember:character-draft:new') || '').includes('northern watchtower')"
+            )
+
+            # A stray click outside the form must not close the editor.
+            page.locator("#modal-backdrop").click(position={"x": 4, "y": 4})
+            self.assertTrue(form.is_visible())
+            self.assertEqual(form.locator('input[name="name"]').input_value(), character_name)
+
+            # The close button asks first, and explicitly keeps the local draft.
+            page.locator("#modal-close").click()
+            page.locator("#character-close-warning").wait_for(state="visible")
+            page.locator("#character-close-confirm").click()
+            self.assertEqual(page.locator("#character-form").count(), 0)
+
+            # The draft survives a full page reload and is restored in a fresh editor.
+            page.reload(wait_until="domcontentloaded")
+            page.locator(".sidebar").wait_for()
+            page.locator('[data-page="characters"]').click()
+            page.locator("#new-character").click()
+            restored = page.locator("#character-form")
+            self.assertEqual(restored.locator('input[name="name"]').input_value(), character_name)
+            self.assertEqual(restored.locator('textarea[name="backstory"]').input_value(), backstory)
+            self.assertIn("Восстановлен предыдущий черновик", page.locator("#character-draft-note").inner_text())
+
+            restored.locator('button[type="submit"]').click()
+            page.locator(".toast").filter(has_text="Карточка сохранена.").wait_for()
+            saved_characters = page.evaluate(
+                """async () => {
+                    const response = await fetch('/api/bootstrap');
+                    if (!response.ok) throw new Error('Bootstrap returned HTTP ' + response.status);
+                    const data = await response.json();
+                    return data.characters || [];
+                }"""
+            )
+            saved = next((item for item in saved_characters if item["name"] == character_name), None)
+            self.assertIsNotNone(saved, "Restored character draft was not saved to the backend")
+            self.assertEqual(saved["backstory"], backstory)
+            self.assertIsNone(page.evaluate("localStorage.getItem('ember:character-draft:new')"))
+            self.assertEqual(errors, [])
+        finally:
+            page.close()
+
     def test_main_and_advanced_pages_have_no_horizontal_overflow_at_common_widths(self):
         for width, height in ((1440, 900), (1024, 768), (768, 900), (390, 844)):
             for route in ("/", "/advanced"):
