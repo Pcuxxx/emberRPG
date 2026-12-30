@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+try:
+    from playwright.sync_api import Browser, sync_playwright
+except ImportError:  # requirements-dev.txt installs Playwright for CI and local browser testing
+    Browser = None
+    sync_playwright = None
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@unittest.skipIf(sync_playwright is None, "Install requirements-dev.txt to run browser smoke tests.")
+class BrowserSmokeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory(prefix="ember-browser-test-")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            cls.port = sock.getsockname()[1]
+        cls.base_url = f"http://127.0.0.1:{cls.port}"
+        env = os.environ.copy()
+        env["EMBER_DATA_DIR"] = str(Path(cls.temp.name) / "data")
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        cls.log_path = Path(cls.temp.name) / "uvicorn.log"
+        cls.log_handle = cls.log_path.open("w", encoding="utf-8")
+        cls.process = subprocess.Popen(
+            [
+                sys.executable, "-m", "uvicorn", "app:app",
+                "--host", "127.0.0.1", "--port", str(cls.port),
+                "--log-level", "warning", "--no-access-log",
+            ],
+            cwd=ROOT,
+            env=env,
+            stdout=cls.log_handle,
+            stderr=subprocess.STDOUT,
+        )
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
+            if cls.process.poll() is not None:
+                cls.log_handle.flush()
+                details = cls.log_path.read_text(encoding="utf-8", errors="replace")
+                raise RuntimeError(f"Ember test server exited early:\n{details[-5000:]}")
+            try:
+                with urllib.request.urlopen(f"{cls.base_url}/api/health", timeout=1) as response:
+                    if response.status == 200:
+                        break
+            except (urllib.error.URLError, TimeoutError, OSError):
+                time.sleep(0.2)
+        else:
+            cls.process.terminate()
+            cls.process.wait(timeout=5)
+            cls.log_handle.flush()
+            details = cls.log_path.read_text(encoding="utf-8", errors="replace")
+            raise RuntimeError(f"Ember test server did not start:\n{details[-5000:]}")
+
+        cls.playwright = sync_playwright().start()
+        cls.browser: Browser = cls.playwright.chromium.launch(headless=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        browser = getattr(cls, "browser", None)
+        if browser:
+            browser.close()
+        playwright = getattr(cls, "playwright", None)
+        if playwright:
+            playwright.stop()
+        process = getattr(cls, "process", None)
+        if process and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        handle = getattr(cls, "log_handle", None)
+        if handle:
+            handle.close()
+        temp = getattr(cls, "temp", None)
+        if temp:
+            temp.cleanup()
+
+    def new_page(self, width: int = 1365, height: int = 900):
+        page = self.browser.new_page(viewport={"width": width, "height": height})
+        page.set_default_timeout(10_000)
+        page_errors: list[str] = []
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+        return page, page_errors
+
+    def test_main_workspace_loads_without_uncaught_javascript_errors(self):
+        page, errors = self.new_page()
+        try:
+            response = page.goto(self.base_url, wait_until="domcontentloaded")
+            self.assertIsNotNone(response)
+            self.assertEqual(response.status, 200)
+            page.locator(".sidebar").wait_for()
+            page.get_by_text("Игровые системы", exact=True).wait_for()
+            page.wait_for_timeout(250)
+            self.assertEqual(errors, [])
+            self.assertEqual(page.title(), "Ember — RPG workspace")
+        finally:
+            page.close()
+
+    def test_advanced_workspace_exposes_all_tools_and_loads_without_errors(self):
+        page, errors = self.new_page()
+        try:
+            response = page.goto(f"{self.base_url}/advanced", wait_until="domcontentloaded")
+            self.assertIsNotNone(response)
+            self.assertEqual(response.status, 200)
+            page.locator(".tool-directory-card").first.wait_for()
+            self.assertEqual(page.locator(".tool-directory-card").count(), 10)
+            self.assertEqual(errors, [])
+        finally:
+            page.close()
+
+    def test_main_and_advanced_pages_have_no_horizontal_overflow_at_common_widths(self):
+        for width, height in ((1440, 900), (1024, 768), (768, 900), (390, 844)):
+            for route in ("/", "/advanced"):
+                page, errors = self.new_page(width, height)
+                try:
+                    page.goto(f"{self.base_url}{route}", wait_until="domcontentloaded")
+                    page.wait_for_timeout(150)
+                    dimensions = page.evaluate(
+                        """() => ({
+                            viewport: document.documentElement.clientWidth,
+                            document: document.documentElement.scrollWidth,
+                            body: document.body.scrollWidth
+                        })"""
+                    )
+                    self.assertLessEqual(
+                        max(dimensions["document"], dimensions["body"]),
+                        dimensions["viewport"] + 2,
+                        f"Horizontal overflow on {route} at {width}px: {dimensions}",
+                    )
+                    self.assertEqual(errors, [], f"JavaScript errors on {route} at {width}px")
+                finally:
+                    page.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

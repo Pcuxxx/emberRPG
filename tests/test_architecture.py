@@ -1,14 +1,20 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+import advanced_features
 import database
-from context_builder import build_context, memory_snapshot, save_memory
-from providers import _normalize_usage, build_anthropic_payload
+import providers
+from context_builder import build_context, memory_snapshot, messages_to_summarize, save_memory
+from generation_manager import claim_generation, recover_stale_generations, release_generation
+from migrations import backup_before_migrations
+from providers import ProviderHTTPError, _normalize_usage, build_anthropic_payload
 from fastapi.testclient import TestClient
 from app import app, game_state_context, mark_interrupted_message, _bounded_summary_batch
 
@@ -19,9 +25,12 @@ class TemporaryDatabaseCase(unittest.TestCase):
         self.db_path = Path(self.temp.name) / "test.sqlite3"
         self.db_patch = patch.object(database, "DB_PATH", self.db_path)
         self.db_patch.start()
+        self.advanced_db_patch = patch.object(advanced_features, "DB_PATH", self.db_path)
+        self.advanced_db_patch.start()
         database.init_db()
 
     def tearDown(self):
+        self.advanced_db_patch.stop()
         self.db_patch.stop()
         self.temp.cleanup()
 
@@ -133,6 +142,160 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
                 if "Контекст" in prompt["name"]:
                     continue
                 self.assertRegex(prompt["content"], r"[А-Яа-яЁё]", prompt["name"])
+
+    def test_schema_migrations_are_versioned_and_idempotent(self):
+        with database.db() as conn:
+            versions = [row["version"] for row in conn.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"
+            )]
+            user_version = conn.execute("PRAGMA user_version").fetchone()[0]
+        self.assertEqual(versions, [1, 2])
+        self.assertEqual(user_version, 2)
+
+        database.init_db()
+        with database.db() as conn:
+            versions_after = [row["version"] for row in conn.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"
+            )]
+        self.assertEqual(versions_after, versions)
+
+    def test_context_builder_reads_only_configured_history_tail_and_appends_pending_user(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Large context", "roleplay", now, now),
+            )
+            conn.executemany(
+                "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                [
+                    (
+                        database.new_id(), chat_id,
+                        "user" if index % 2 == 0 else "assistant",
+                        f"history-{index:03d}", "complete",
+                        f"2026-01-01T00:{index // 60:02d}:{index % 60:02d}+00:00",
+                    )
+                    for index in range(120)
+                ],
+            )
+
+        messages, metrics = build_context(
+            chat_id=chat_id,
+            mode="roleplay",
+            character=None,
+            campaign=None,
+            current_message="new pending prompt",
+            global_settings={},
+            mode_settings={
+                "recent_max_messages": 25,
+                "recent_budget_tokens": 100000,
+                "recall_budget_tokens": 0,
+                "memory_budget_tokens": 0,
+                "lore_budget_tokens": 0,
+                "context_budget_tokens": 50000,
+                "max_tokens": 500,
+            },
+            pending_user_message="new pending prompt",
+        )
+        history_text = [item["content"] for item in messages if item["content"].startswith("history-")]
+        self.assertEqual(len(history_text), 24)
+        self.assertEqual(history_text[0], "history-096")
+        self.assertEqual(history_text[-1], "history-119")
+        self.assertEqual(messages[-1], {"role": "user", "content": "new pending prompt"})
+        self.assertEqual(metrics["history_scan_limit"], 24)
+        self.assertEqual(len(history_text) + 1, 25)
+        self.assertNotIn("history-000", history_text)
+
+    def test_memory_summary_fetches_only_rows_after_its_cursor(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        message_ids = []
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Incremental memory", "roleplay", now, now),
+            )
+            for index in range(320):
+                message_id = database.new_id()
+                message_ids.append(message_id)
+                conn.execute(
+                    "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                    (
+                        message_id, chat_id, "user" if index % 2 == 0 else "assistant",
+                        f"message-{index}", "complete",
+                        f"2026-01-01T00:{index // 60:02d}:{index % 60:02d}+00:00",
+                    ),
+                )
+            conn.execute(
+                "INSERT INTO chat_memory(chat_id,summary,summary_until_message_id,pinned_facts_json,updated_at) "
+                "VALUES(?,?,?,?,?)",
+                (chat_id, "old summary", message_ids[249], "[]", now),
+            )
+
+        pending = messages_to_summarize(chat_id, every=4, keep_recent=4)
+        self.assertEqual(len(pending), 66)
+        self.assertEqual(pending[0]["id"], message_ids[250])
+        self.assertEqual(pending[-1]["id"], message_ids[315])
+
+    def test_generation_lease_allows_only_one_active_generation_per_scene(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Lease scene", "roleplay", now, now),
+            )
+            self.assertTrue(claim_generation(
+                conn, chat_id=chat_id, generation_id="generation-one", message_id="message-one"
+            ))
+        with database.db() as conn:
+            self.assertFalse(claim_generation(
+                conn, chat_id=chat_id, generation_id="generation-two", message_id="message-two"
+            ))
+        release_generation(chat_id, "generation-one")
+        with database.db() as conn:
+            self.assertTrue(claim_generation(
+                conn, chat_id=chat_id, generation_id="generation-two", message_id="message-two"
+            ))
+
+    def test_stale_streams_are_marked_interrupted_on_restart(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Restart recovery", "roleplay", now, now),
+            )
+            conn.execute(
+                "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                ("stale-stream", chat_id, "assistant", "", "streaming", now),
+            )
+            claim_generation(
+                conn, chat_id=chat_id, generation_id="stale-generation", message_id="stale-stream"
+            )
+        self.assertEqual(recover_stale_generations(), 1)
+        with database.db() as conn:
+            message = conn.execute("SELECT status,content FROM messages WHERE id='stale-stream'").fetchone()
+            leases = conn.execute("SELECT COUNT(*) FROM generation_locks").fetchone()[0]
+        self.assertEqual(message["status"], "interrupted")
+        self.assertIn("остановки Ember RPG", message["content"])
+        self.assertEqual(leases, 0)
+
+    def test_pre_migration_backup_preserves_existing_database(self):
+        temp = tempfile.TemporaryDirectory()
+        path = Path(temp.name) / "legacy.sqlite3"
+        with sqlite3.connect(path) as conn:
+            conn.execute("CREATE TABLE chats(id TEXT PRIMARY KEY, title TEXT)")
+            conn.execute("CREATE TABLE providers(id TEXT PRIMARY KEY, name TEXT)")
+            conn.execute("INSERT INTO chats VALUES('scene-1','Legacy scene')")
+            conn.execute("INSERT INTO providers VALUES('provider-1','Local')")
+        backup = backup_before_migrations(path)
+        self.assertIsNotNone(backup)
+        with sqlite3.connect(backup) as conn:
+            self.assertEqual(conn.execute("SELECT title FROM chats").fetchone()[0], "Legacy scene")
+            self.assertEqual(conn.execute("SELECT name FROM providers").fetchone()[0], "Local")
+        temp.cleanup()
 
     def test_fts_retrieves_old_relevant_detail_outside_recent_window(self):
         now = database.utc_now()
@@ -291,15 +454,15 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.7.6")
+        self.assertEqual(response.json()["version"], "0.8.0")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("RPG workspace", response.text)
-        self.assertIn("v0.7.6", response.text)
-        self.assertIn("/static/icon.svg?v=0.7.6", response.text)
-        self.assertIn("/static/styles.css?v=0.7.6", response.text)
+        self.assertIn("v0.8.0", response.text)
+        self.assertIn("/static/icon.svg?v=0.8.0", response.text)
+        self.assertIn("/static/styles.css?v=0.8.0", response.text)
 
     def test_chat_transcript_is_paginated_without_losing_older_messages(self):
         chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Long transcript"}).json()
@@ -620,6 +783,147 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         self.assertIn("HTTP GET /api/health -> 200", log_text)
         self.assertNotIn("secret-value", log_text)
         self.assertNotIn("private_query_should_not_be_logged", log_text)
+
+    def test_second_send_to_busy_scene_returns_conflict_without_adding_a_user_message(self):
+        provider = self.client.post("/api/providers", json={
+            "name": "Busy scene mock", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
+            "model": "busy-model", "auth_mode": "none", "stream_usage": False,
+        }).json()
+        self.client.post("/api/mode-settings/roleplay", json={"values": {
+            "provider_id": provider["id"], "auto_summary": False,
+        }})
+        chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Busy scene"}).json()
+        with database.db() as conn:
+            claim_generation(
+                conn,
+                chat_id=chat["id"],
+                generation_id="already-running",
+                message_id="already-running-message",
+            )
+
+        response = self.client.post(
+            f"/api/chats/{chat['id']}/send",
+            json={"message": "This must not be stored while the scene is busy."},
+        )
+        self.assertEqual(response.status_code, 409)
+        saved = self.client.get(f"/api/chats/{chat['id']}").json()
+        self.assertEqual(saved["messages"], [])
+        release_generation(chat["id"], "already-running")
+
+    def test_provider_429_retries_once_only_before_first_text(self):
+        provider = self.client.post("/api/providers", json={
+            "name": "Retry 429 mock", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
+            "model": "retry-model", "auth_mode": "none", "stream_usage": False,
+        }).json()
+        self.client.post("/api/mode-settings/roleplay", json={"values": {
+            "provider_id": provider["id"], "auto_summary": False,
+        }})
+        chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Retry 429"}).json()
+        attempts = []
+
+        async def rate_limited_once(_provider, _messages, _generation):
+            attempts.append(len(attempts) + 1)
+            if len(attempts) == 1:
+                raise ProviderHTTPError(429, "rate limited", retry_after=0)
+            yield {"type": "delta", "text": "The provider recovered."}
+
+        with patch("app.stream_completion_events", rate_limited_once), patch(
+            "app.asyncio.sleep", new=AsyncMock()
+        ) as sleep:
+            response = self.client.post(
+                f"/api/chats/{chat['id']}/send",
+                json={"message": "Continue after a temporary limit."},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(attempts), 2)
+        sleep.assert_awaited_once()
+        self.assertIn("Провайдер временно недоступен", response.text)
+        self.assertIn("event: status\ndata: ", response.text)
+        self.assertIn("event: delta\ndata: ", response.text)
+        self.assertIn("The provider recovered.", response.text)
+        self.assertNotIn("event: error", response.text)
+        with database.db() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM generation_locks").fetchone()[0], 0)
+
+    def test_provider_failure_after_partial_text_is_not_retried(self):
+        provider = self.client.post("/api/providers", json={
+            "name": "Partial failure mock", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
+            "model": "partial-model", "auth_mode": "none", "stream_usage": False,
+        }).json()
+        self.client.post("/api/mode-settings/roleplay", json={"values": {
+            "provider_id": provider["id"], "auto_summary": False,
+        }})
+        chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Partial failure"}).json()
+        attempts = []
+
+        async def partial_then_fail(_provider, _messages, _generation):
+            attempts.append(1)
+            yield {"type": "delta", "text": "Partial but useful text."}
+            raise ProviderHTTPError(503, "service unavailable")
+
+        with patch("app.stream_completion_events", partial_then_fail):
+            response = self.client.post(
+                f"/api/chats/{chat['id']}/send",
+                json={"message": "Generate, then fail."},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(attempts), 1)
+        self.assertIn("Partial but useful text.", response.text)
+        saved = self.client.get(f"/api/chats/{chat['id']}").json()
+        assistant = [item for item in saved["messages"] if item["role"] == "assistant"][-1]
+        self.assertEqual(assistant["status"], "failed")
+        self.assertIn("Partial but useful text.", assistant["content"])
+        with database.db() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM generation_locks").fetchone()[0], 0)
+
+    def test_http_client_is_reused_during_app_lifespan_and_closed_afterwards(self):
+        self.assertIsNotNone(providers._shared_http_client)
+        self.assertFalse(providers._shared_http_client.is_closed)
+        shared = providers._shared_http_client
+
+        async def resolve_client():
+            async with providers.http_client_scope() as client:
+                return client
+
+        resolved = asyncio.run(resolve_client())
+        self.assertIs(resolved, shared)
+
+    def test_backup_export_streams_sqlite_and_restore_keeps_pre_restore_snapshot(self):
+        self.client.post("/api/chats", json={"mode": "roleplay", "title": "Backup target"})
+        backup = self.client.get("/api/advanced/backup")
+        self.assertEqual(backup.status_code, 200)
+        self.assertTrue(backup.content.startswith(b"SQLite format 3\x00"))
+
+        self.client.post("/api/chats", json={"mode": "roleplay", "title": "Added after backup"})
+        restored = self.client.post(
+            "/api/advanced/restore",
+            files={"file": ("EmberRPG-backup.sqlite3", backup.content, "application/vnd.sqlite3")},
+        )
+        self.assertEqual(restored.status_code, 200, restored.text)
+        titles = [item["title"] for item in self.client.get("/api/bootstrap").json()["chats"]]
+        self.assertEqual(titles, ["Backup target"])
+        self.assertIn("pre-restore", restored.json()["message"])
+        snapshots = list(database.DB_PATH.parent.glob("EmberRPG-pre-restore-*.sqlite3"))
+        self.assertTrue(snapshots)
+        with sqlite3.connect(snapshots[-1]) as snapshot:
+            self.assertEqual(snapshot.execute("SELECT COUNT(*) FROM chats").fetchone()[0], 2)
+
+    def test_restore_is_rejected_while_a_generation_lease_is_active(self):
+        chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Do not replace during generation"}).json()
+        backup = self.client.get("/api/advanced/backup").content
+        with database.db() as conn:
+            claim_generation(
+                conn,
+                chat_id=chat["id"],
+                generation_id="restore-blocker",
+                message_id="restore-blocker-message",
+            )
+        response = self.client.post(
+            "/api/advanced/restore",
+            files={"file": ("backup.sqlite3", backup, "application/vnd.sqlite3")},
+        )
+        self.assertEqual(response.status_code, 409)
+        release_generation(chat["id"], "restore-blocker")
 
     def test_streaming_send_persists_provider_usage(self):
         provider_response = self.client.post("/api/providers", json={

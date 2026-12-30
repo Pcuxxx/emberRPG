@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import sqlite3
 from collections import Counter
 from typing import Any
 
@@ -65,7 +66,7 @@ def _relevant_old_messages(chat_id: str, current_message: str, recent_ids: set[s
                 "ORDER BY bm25(messages_fts) LIMIT 240",
                 (fts_query, chat_id),
             ).fetchall()
-        except Exception:
+        except sqlite3.Error:
             # FTS5 is optional. Keep the fallback bounded for very long campaigns.
             rows = conn.execute(
                 "SELECT id,role,content,created_at FROM messages "
@@ -146,15 +147,33 @@ def build_context(
     global_settings: dict[str, str],
     mode_settings: dict[str, Any],
     extra_context: str = "",
+    pending_user_message: str = "",
 ) -> tuple[list[dict[str, str]], dict[str, Any]]:
+    try:
+        recent_max_messages = max(0, int(mode_settings.get("recent_max_messages", 100)))
+    except (TypeError, ValueError):
+        recent_max_messages = 100
+    # Pull only the tail that can contribute to live context. A zero setting
+    # means "no configured limit", but the safety cap avoids materializing an
+    # unbounded transcript in Python; token budgets still select the final tail.
+    effective_recent_limit = min(recent_max_messages or 5000, 5000)
+    # The current message has not been persisted yet. Reserve one slot for it
+    # so recent_max_messages remains the total prompt-history limit.
+    history_scan_limit = max(
+        0,
+        effective_recent_limit - (1 if pending_user_message.strip() else 0),
+    )
     with db() as conn:
         prompt_rows = conn.execute(
             "SELECT * FROM prompt_blocks WHERE mode=? AND enabled=1 ORDER BY order_index ASC, rowid ASC", (mode,)
         ).fetchall()
-        all_messages = conn.execute(
-            "SELECT id,role,content,status FROM messages WHERE chat_id=? AND role IN ('user','assistant') AND status='complete' ORDER BY created_at ASC,rowid ASC",
-            (chat_id,),
+        recent_rows = conn.execute(
+            "SELECT id,role,content,status,created_at FROM messages "
+            "WHERE chat_id=? AND role IN ('user','assistant') AND status='complete' "
+            "ORDER BY created_at DESC,rowid DESC LIMIT ?",
+            (chat_id, history_scan_limit),
         ).fetchall()
+        all_messages = list(reversed(recent_rows))
         lore_rows = conn.execute(
             "SELECT * FROM lore_entries WHERE enabled=1 ORDER BY priority DESC,rowid ASC"
         ).fetchall()
@@ -247,7 +266,6 @@ def build_context(
     recent: list[dict[str, str]] = []
     recent_ids: set[str] = set()
     used_recent = 0
-    recent_max_messages = max(0, int(mode_settings.get("recent_max_messages", 100)))
     # Walk backwards, preserving complete message boundaries and exact chronology.
     for row in reversed(all_messages):
         if recent_max_messages and len(recent) >= recent_max_messages:
@@ -262,6 +280,8 @@ def build_context(
         recent_ids.add(row["id"])
         used_recent += cost
     recent.reverse()
+    if pending_user_message.strip():
+        recent.append({"role": "user", "content": pending_user_message.strip()})
 
     try:
         recall_budget = max(0, int(mode_settings.get("recall_budget_tokens", 1800)))
@@ -322,6 +342,7 @@ def build_context(
             "context_budget_tokens": context_budget,
             "over_budget": True,
             "recent_messages": len(recent),
+            "history_scan_limit": history_scan_limit,
             "retrieved_messages": len(recalled),
             "retrieved_tokens": estimate_tokens(recall_text) if recall_text else 0,
             "memory_tokens": estimate_tokens(memory_text) if memory_text else 0,
@@ -335,6 +356,7 @@ def build_context(
         "context_budget_tokens": context_budget,
         "over_budget": False,
         "recent_messages": len(recent),
+        "history_scan_limit": history_scan_limit,
         "retrieved_messages": len(recalled),
         "retrieved_tokens": estimate_tokens(recall_text) if recall_text else 0,
         "memory_tokens": estimate_tokens(memory_text) if memory_text else 0,
@@ -376,21 +398,31 @@ def save_memory(chat_id: str, *, summary: str | None = None, pinned_facts: list[
 
 def messages_to_summarize(chat_id: str, every: int, keep_recent: int = 4, *, force: bool = False) -> list[dict[str, str]]:
     memory = _get_memory(chat_id)
+    cursor = str(memory.get("summary_until_message_id") or "")
     with db() as conn:
-        rows = conn.execute(
-            "SELECT id,role,content FROM messages WHERE chat_id=? AND role IN ('user','assistant') AND status='complete' ORDER BY created_at ASC,rowid ASC",
-            (chat_id,),
-        ).fetchall()
-    cursor = memory.get("summary_until_message_id", "")
-    start = 0
-    if cursor:
-        for idx, row in enumerate(rows):
-            if row["id"] == cursor:
-                start = idx + 1
-                break
-    # Keep the configured tail out of the memory summary so current state remains in live context.
-    cutoff = max(start, len(rows) - max(2, int(keep_recent)))
-    pending = rows[start:cutoff]
+        cursor_row = None
+        if cursor:
+            cursor_row = conn.execute(
+                "SELECT created_at,rowid AS row_position FROM messages WHERE id=? AND chat_id=?",
+                (cursor, chat_id),
+            ).fetchone()
+        if cursor_row:
+            rows = conn.execute(
+                "SELECT id,role,content FROM messages WHERE chat_id=? AND role IN ('user','assistant') "
+                "AND status='complete' AND (created_at>? OR (created_at=? AND rowid>?)) "
+                "ORDER BY created_at ASC,rowid ASC",
+                (chat_id, cursor_row["created_at"], cursor_row["created_at"], cursor_row["row_position"]),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id,role,content FROM messages WHERE chat_id=? AND role IN ('user','assistant') "
+                "AND status='complete' ORDER BY created_at ASC,rowid ASC",
+                (chat_id,),
+            ).fetchall()
+    # Only unsummarized rows are materialized. Keep the configured recent tail
+    # out of the summary so current state remains in live context.
+    tail_size = max(2, int(keep_recent))
+    pending = rows[:-tail_size] if len(rows) > tail_size else []
     if not force and len(pending) < max(4, every):
         return []
     return [{"id": row["id"], "role": row["role"], "content": row["content"]} for row in pending]

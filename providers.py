@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 import logging
 import time
-from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit, urlunsplit
+from contextlib import asynccontextmanager
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 from typing import Any, AsyncIterator
 
 import httpx
@@ -11,7 +12,56 @@ import httpx
 from security import decrypt_secret
 
 TIMEOUT = httpx.Timeout(connect=15.0, read=240.0, write=45.0, pool=15.0)
+HTTP_LIMITS = httpx.Limits(max_connections=40, max_keepalive_connections=20, keepalive_expiry=30.0)
 logger = logging.getLogger("ember.providers")
+_shared_http_client: httpx.AsyncClient | None = None
+
+
+class ProviderHTTPError(RuntimeError):
+    def __init__(self, status_code: int, detail: str, retry_after: float | None = None):
+        super().__init__(f"HTTP {status_code}: {detail}")
+        self.status_code = status_code
+        self.retry_after = retry_after
+
+
+def create_http_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=TIMEOUT, limits=HTTP_LIMITS)
+
+
+def set_shared_http_client(client: httpx.AsyncClient | None) -> None:
+    global _shared_http_client
+    _shared_http_client = client
+
+
+@asynccontextmanager
+async def http_client_scope(timeout: httpx.Timeout | None = None):
+    """Reuse the lifespan client; create a short-lived fallback for direct integrations/tests."""
+    if _shared_http_client is not None:
+        yield _shared_http_client
+        return
+    async with httpx.AsyncClient(timeout=timeout or TIMEOUT, limits=HTTP_LIMITS) as client:
+        yield client
+
+
+def _retry_after(response: httpx.Response) -> float | None:
+    value = response.headers.get("Retry-After", "").strip()
+    try:
+        return max(0.0, min(30.0, float(value)))
+    except (TypeError, ValueError):
+        return None
+
+
+async def _raise_provider_http_error(response: httpx.Response) -> None:
+    body = (await response.aread()).decode("utf-8", "replace")
+    try:
+        parsed = json.loads(body)
+        error = parsed.get("error", {}) if isinstance(parsed, dict) else {}
+        detail = error.get("message") if isinstance(error, dict) else ""
+    except json.JSONDecodeError:
+        detail = ""
+    if not detail:
+        detail = body[:1200] or response.reason_phrase
+    raise ProviderHTTPError(response.status_code, str(detail)[:1200], _retry_after(response))
 
 
 def parse_json(value: str | None, fallback: Any) -> Any:
@@ -131,7 +181,10 @@ def build_anthropic_payload(
         if provider.get("prompt_cache", False) and cacheable_count:
             # Break the cache after the stable prompt stack. Memory, lore, retrieved
             # excerpts and current scene state are appended later and remain dynamic.
-            blocks = [{"type": "text", "text": str(message["content"])} for message in system_messages]
+            blocks: list[dict[str, Any]] = [
+                {"type": "text", "text": str(message["content"])}
+                for message in system_messages
+            ]
             blocks[cacheable_count - 1]["cache_control"] = {"type": "ephemeral"}
             payload["system"] = blocks
         else:
@@ -269,7 +322,7 @@ async def test_provider(provider: dict[str, Any]) -> dict[str, Any]:
         provider["model"],
     )
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        async with http_client_scope() as client:
             response = await client.post(url, headers=headers, json=payload)
         elapsed_ms = (time.perf_counter() - ping_started) * 1000
         if response.is_success:
@@ -330,8 +383,14 @@ def _model_entry(item: dict[str, Any]) -> dict[str, Any] | None:
     if not model_id:
         return None
     pricing = item.get("pricing") if isinstance(item.get("pricing"), dict) else {}
-    architecture = item.get("architecture") if isinstance(item.get("architecture"), dict) else {}
-    top_provider = item.get("top_provider") if isinstance(item.get("top_provider"), dict) else {}
+    architecture_value = item.get("architecture")
+    architecture: dict[str, Any] = (
+        architecture_value if isinstance(architecture_value, dict) else {}
+    )
+    top_provider_value = item.get("top_provider")
+    top_provider: dict[str, Any] = (
+        top_provider_value if isinstance(top_provider_value, dict) else {}
+    )
     return {
         "id": str(model_id),
         "name": str(item.get("name") or item.get("display_name") or model_id),
@@ -356,13 +415,13 @@ async def fetch_models(provider: dict[str, Any]) -> dict[str, Any]:
     is_gemini = protocol == "gemini"
     models_by_id: dict[str, dict[str, Any]] = {}
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
+        async with http_client_scope(timeout=httpx.Timeout(30.0)) as client:
             url = base
             if is_gemini:
                 # Gemini model names use "models/" prefixes and page tokens.
                 params: dict[str, str] = {"pageSize": "1000"}
                 for _ in range(10):
-                    response = await client.get(url, headers=headers, params=params)
+                    response = await client.get(url, headers=headers, params=params, timeout=httpx.Timeout(30.0))
                     response.raise_for_status()
                     body = response.json()
                     items = body.get("models", []) if isinstance(body, dict) else []
@@ -397,7 +456,7 @@ async def fetch_models(provider: dict[str, Any]) -> dict[str, Any]:
                 params: dict[str, str] = {"limit": "1000"}
                 for _ in range(5):
                     separator = "&" if "?" in url else "?"
-                    response = await client.get(url + separator + urlencode(params), headers=headers)
+                    response = await client.get(url + separator + urlencode(params), headers=headers, timeout=httpx.Timeout(30.0))
                     response.raise_for_status()
                     body = response.json()
                     items = body.get("data", []) if isinstance(body, dict) else []
@@ -418,7 +477,7 @@ async def fetch_models(provider: dict[str, Any]) -> dict[str, Any]:
                 separator = "&" if "?" in url else "?"
                 url = url + separator + urlencode({"limit": 500, "offset": 0})
                 for _ in range(5):
-                    response = await client.get(url, headers=headers)
+                    response = await client.get(url, headers=headers, timeout=httpx.Timeout(30.0))
                     response.raise_for_status()
                     body = response.json()
                     items = body.get("data", []) if isinstance(body, dict) else []
@@ -498,11 +557,10 @@ async def stream_completion_events(
     if protocol == "gemini":
         url = _gemini_url(provider, stream=True)
         payload = build_gemini_payload(provider, messages, generation, stream=True)
-        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        async with http_client_scope() as client:
             async with client.stream("POST", url, headers=headers, json=payload) as response:
                 if response.status_code >= 400:
-                    detail = (await response.aread()).decode("utf-8", "replace")[:1200]
-                    raise RuntimeError(f"HTTP {response.status_code}: {detail}")
+                    await _raise_provider_http_error(response)
                 usage: dict[str, Any] = {}
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
@@ -530,11 +588,10 @@ async def stream_completion_events(
         headers.setdefault("anthropic-version", "2023-06-01")
         usage: dict[str, Any] = {}
         saw_message_stop = False
-        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        async with http_client_scope() as client:
             async with client.stream("POST", url, headers=headers, json=payload) as response:
                 if response.status_code >= 400:
-                    detail = (await response.aread()).decode("utf-8", "replace")[:1200]
-                    raise RuntimeError(f"HTTP {response.status_code}: {detail}")
+                    await _raise_provider_http_error(response)
                 event_type = ""
                 async for line in response.aiter_lines():
                     if line.startswith("event:"):
@@ -580,11 +637,10 @@ async def stream_completion_events(
     url = endpoint(provider["base_url"], provider.get("request_path") or "/chat/completions")
     payload = build_openai_payload(provider, messages, True, **generation)
     usage: dict[str, Any] = {}
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+    async with http_client_scope() as client:
         async with client.stream("POST", url, headers=headers, json=payload) as response:
             if response.status_code >= 400:
-                detail = (await response.aread()).decode("utf-8", "replace")[:1200]
-                raise RuntimeError(f"HTTP {response.status_code}: {detail}")
+                await _raise_provider_http_error(response)
             async for line in response.aiter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -634,7 +690,7 @@ async def complete_text(provider: dict[str, Any], messages: list[dict[str, str]]
     else:
         url = endpoint(provider["base_url"], provider.get("request_path") or "/chat/completions")
         payload = build_openai_payload(provider, messages, False, **generation)
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+    async with http_client_scope() as client:
         response = await client.post(url, headers=headers, json=payload)
     if response.status_code >= 400:
         raise RuntimeError(f"HTTP {response.status_code}: {_extract_error(response)}")

@@ -18,6 +18,11 @@ def utc_now() -> str:
 
 
 def data_dir() -> Path:
+    override = os.environ.get("EMBER_DATA_DIR")
+    if override:
+        path = Path(override).expanduser()
+        path.mkdir(parents=True, exist_ok=True)
+        return path
     if os.name == "nt":
         root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
     else:
@@ -32,7 +37,7 @@ DB_PATH = data_dir() / "ember.sqlite3"
 
 @contextmanager
 def db() -> Iterator[sqlite3.Connection]:
-    conn = sqlite3.connect(DB_PATH, timeout=20)
+    conn = sqlite3.connect(DB_PATH, timeout=20, cached_statements=512)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 20000")
@@ -292,6 +297,9 @@ def _ensure_column(conn: sqlite3.Connection, table: str, column: str, declaratio
 
 
 def init_db() -> None:
+    from migrations import backup_before_migrations
+
+    backup_before_migrations(DB_PATH)
     with db() as conn:
         # Journal mode is persistent in SQLite. Set it during initialization,
         # not on every connection opened by routine API requests.
@@ -661,3 +669,8 @@ def init_db() -> None:
         conn.execute("DELETE FROM characters WHERE id='demo-character'")
         conn.execute("DELETE FROM campaigns WHERE id='demo-campaign'")
         conn.execute("DELETE FROM lore_entries WHERE id='demo-lore-bridge'")
+        # New additive schema changes are applied once and tracked separately
+        # from the legacy, idempotent bootstrap above.
+        from migrations import run_migrations
+
+        run_migrations(conn)
