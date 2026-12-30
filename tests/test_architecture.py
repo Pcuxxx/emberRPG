@@ -10,7 +10,7 @@ import database
 from context_builder import build_context, memory_snapshot, save_memory
 from providers import _normalize_usage, build_anthropic_payload
 from fastapi.testclient import TestClient
-from app import app, mark_interrupted_message
+from app import app, game_state_context, mark_interrupted_message
 
 
 class TemporaryDatabaseCase(unittest.TestCase):
@@ -325,7 +325,7 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         })
         saved_state = self.client.get(f"/api/chats/{chat['id']}/state").json()
         self.assertEqual(saved_state["state"]["location"], "Башня у реки")
-        serialized_state = app.game_state_context(saved_state)
+        serialized_state = game_state_context(saved_state)
         self.assertIn("SCENE STATE (JSON DATA)", serialized_state)
         self.assertIn("Башня у реки", serialized_state)
         self.assertIn('"name":"HP"', serialized_state)
