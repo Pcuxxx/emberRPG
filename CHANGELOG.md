@@ -1,3 +1,15 @@
+## 0.9.1 — 2026-12-31
+
+- Strengthen D&D adjudication: player declarations are treated as attempts, not established outcomes; add a concrete resolution order for impossible, trivial and risky actions.
+- Make the server authoritative for check modifiers. Ability checks, 5e skill proficiency/expertise and saving-throw proficiency are derived from the selected character sheet; model-supplied bonuses are ignored.
+- Extend the private check protocol with check kind and actor selection, including party-aware resolution and a safe +0 fallback when the sheet or actor is unresolved.
+- Preserve user-edited prompt blocks while refreshing untouched v0.9.0 D&D defaults and adding an independent adjudication prompt.
+- Improve context-panel discoverability with a persistent edge tab when collapsed.
+- Finish page transitions after asynchronous rendering and ignore stale render completions.
+- Add global interface settings for message timestamps, Enter-to-send behavior and chat text size.
+- Add browser coverage for the context reopen tab, keyboard preferences and responsive widths around 684–820px.
+- Bump application and frontend cache-busting versions to 0.9.1.
+
 ## 0.9.0 — 2026-12-31
 
 - Replace player-directed D&D outcomes with independent world adjudication: player declarations are treated as attempts, not guaranteed success.

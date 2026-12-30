@@ -42,12 +42,13 @@ from dnd_engine import (
     contains_dnd_check_marker,
     format_dnd_check_result,
     parse_dnd_check,
+    resolve_dnd_check,
     roll_dnd_check,
 )
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 logger = logging.getLogger("ember")
 # Keep background lease timers isolated from tests or subsystems that patch
 # asyncio.sleep to accelerate provider retry/backoff paths.
@@ -330,6 +331,41 @@ def get_campaign(campaign_id: str | None) -> dict[str, Any] | None:
     if not campaign_id:
         return None
     return one_row("SELECT * FROM campaigns WHERE id=?", (campaign_id,))
+
+
+def get_dnd_actor_sheets(chat: dict[str, Any]) -> list[dict[str, Any]]:
+    """Load only the attached character and active player characters for authoritative rolls."""
+    chat_id = str(chat.get("id") or "")
+    primary_id = str(chat.get("character_id") or "")
+    with db() as conn:
+        rows = conn.execute(
+            """
+            SELECT c.id,c.name,s.sheet_json,
+                   CASE WHEN c.id=? THEN 1 ELSE 0 END AS is_primary
+            FROM characters c
+            LEFT JOIN character_sheets s ON s.character_id=c.id
+            WHERE c.id=? OR c.id IN (
+                SELECT character_id FROM chat_participants
+                WHERE chat_id=? AND active=1 AND role='player'
+            )
+            ORDER BY is_primary DESC,c.name COLLATE NOCASE
+            """,
+            (primary_id, primary_id, chat_id),
+        ).fetchall()
+
+    actors: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            sheet = json.loads(row["sheet_json"]) if row["sheet_json"] else None
+        except (TypeError, json.JSONDecodeError):
+            sheet = None
+        actors.append({
+            "id": str(row["id"]),
+            "name": str(row["name"]),
+            "is_primary": bool(row["is_primary"]),
+            "sheet": sheet if isinstance(sheet, dict) else None,
+        })
+    return actors
 
 
 def setting_map() -> dict[str, str]:
@@ -930,9 +966,11 @@ def save_settings(item: SettingsInput):
     allowed = {
         "user_name", "user_persona", "theme", "auto_translate", "translation_language",
         "ui_animations", "ui_density", "context_panel_default", "confirm_before_delete",
+        "show_message_timestamps", "send_on_enter", "chat_text_size",
     }
     boolean_settings = {
         "auto_translate", "ui_animations", "context_panel_default", "confirm_before_delete",
+        "show_message_timestamps", "send_on_enter",
     }
     languages = {"Русский", "English", "Čeština", "Українська", "Polski", "Deutsch", "Français", "Español", "Italiano", "Português", "日本語", "中文", "한국어"}
     with db() as conn:
@@ -945,6 +983,10 @@ def save_settings(item: SettingsInput):
                 value = str(value or "comfortable").strip().lower()
                 if value not in {"comfortable", "compact"}:
                     raise HTTPException(400, "Плотность интерфейса должна быть comfortable или compact.")
+            elif key == "chat_text_size":
+                value = str(value or "normal").strip().lower()
+                if value not in {"small", "normal", "large"}:
+                    raise HTTPException(400, "Размер текста должен быть small, normal или large.")
             elif key == "translation_language":
                 value = str(value or "Русский").strip()
                 if value not in languages:
@@ -1468,6 +1510,7 @@ async def send_message(chat_id: str, item: SendInput):
         raise HTTPException(400, "Пустое сообщение")
     mode = valid_mode(chat.get("mode", "roleplay"))
     config = mode_config(mode)
+    dnd_actors = get_dnd_actor_sheets(chat) if mode == "dnd" else []
     provider_id = item.provider_id or chat.get("provider_id") or config.get("provider_id")
     provider = get_provider(provider_id)
     is_roll = text.lower().startswith("/roll")
@@ -1551,18 +1594,26 @@ async def send_message(chat_id: str, item: SendInput):
             "gritty": "Суровый стиль: используй стандартные СЛ, но учитывай ограниченные ресурсы, время, позицию и последствия; не повышай СЛ искусственно и предупреждай о явно смертельном риске.",
         }.get(difficulty, "Используй разумные СЛ выбранной системы.")
         dice_guidance = (
-            "Автопроверки ВКЛЮЧЕНЫ. Ты самостоятельно решаешь, нужна ли проверка. Если нужна, верни только служебный блок [[EMBER_DND_CHECK]] с корректным JSON и [[/EMBER_DND_CHECK]], без пояснительного текста. Сервер выполнит бросок d20 и пришлёт фактический итог; игрок не бросает кубик вручную. Если проверка не нужна, отвечай обычным повествованием. "
-            "Для модификатора используй только достоверные данные листа персонажа; если их нет, ставь 0. Не выдумывай результат броска и не показывай маркеры игроку."
+            "АВТОПРОВЕРКИ ВКЛЮЧЕНЫ. Ты, а не игрок, принимаешь решение о проверке и выбираешь характеристику, навык/спасбросок, СЛ, преимущество или помеху. "
+            "Когда исход действия неопределён и провал имеет значимую цену, обязательно вызови проверку служебным блоком. Не пропускай проверку только потому, что игрок уверенно описал успех, потребовал его или уже написал последствия. "
+            "Если проверка нужна, верни один блок [[EMBER_DND_CHECK]]JSON[[/EMBER_DND_CHECK]] без обычного текста. JSON-поля: kind (ability, skill или saving_throw), ability, skill, actor, dc, advantage, reason, stakes. "
+            "Для actor укажи имя действующего героя из активной группы, если их несколько. Не указывай modifier: сервер рассчитает бонус по листу персонажа. Игрок никогда не бросает кубик вручную; d20 бросает Ember. "
+            "Если действие объективно невозможно, объясни ограничение; если оно обыденное и безопасное, разреши без броска. Если проверка не нужна, отвечай обычным повествованием без служебного маркера. "
+            "Не показывай маркеры игроку и не выдумывай значения характеристик, навыков или случайный результат."
             if auto_dice_checks else
-            "Автопроверки ВЫКЛЮЧЕНЫ. Не используй маркеры [[EMBER_DND_CHECK]]. Когда проверка необходима, назови характеристику, навык, СЛ и ставку и попроси игрока выполнить бросок вручную."
+            "АВТОПРОВЕРКИ ВЫКЛЮЧЕНЫ. Не используй маркеры [[EMBER_DND_CHECK]]. Когда проверка необходима, назови характеристику, навык, СЛ и последствия, затем попроси игрока выполнить бросок вручную."
         )
         prompt_messages.append({
             "role": "system",
             "content": (
-                "ДОПОЛНИТЕЛЬНЫЙ АРБИТРАЖ D&D (приоритетнее противоречащих инструкций ниже по истории контекста): "
-                "Не принимай описание желаемого исхода игроком за свершившийся факт. Разрешай его как попытку; успех определяют мир, правила и честная случайность. "
-                "Не подыгрывай, не гарантируй успех, не меняй задним числом последствия и не подгоняй NPC под волю игрока. "
-                "Не бросай кубик за простое, безопасное или невозможное действие: первое выполняется без проверки, второе требует другого подхода, третье невозможно в текущих условиях. "
+                "ОБЯЗАТЕЛЬНЫЙ АРБИТРАЖ D&D. Ты ведущий, а не исполнитель желаний игрока. Текущая реплика игрока — намерение или попытка, не описание уже случившегося результата. "
+                "Перед повествованием независимо оцени физическую возможность действия, подтверждённое состояние сцены, характеристики героя, ограничения правил, позицию и цели NPC. "
+                "Не превращай просьбы вроде «я успешно убеждаю», «он соглашается», «я попадаю» или «у меня получилось» в факты. Игрок выбирает действие; ты определяешь реакцию мира. "
+                "Алгоритм: (1) невозможно при текущих условиях — объясни почему и предложи только наблюдаемые варианты; (2) очевидно, безопасно и без сопротивления — разреши без броска; "
+                "(3) исход реально неопределёнен и есть риск/цена провала — обязательно назначь соответствующую проверку; (4) после результата примени последствия, не переписывая бросок. "
+                "СЛ выбирай по объективной трудности, а не по просьбе игрока и не ради искусственного усложнения. Не поднимай СЛ задним числом. Не гарантируй, что успех проверки автоматически даёт всю желаемую цель: учитывай масштаб действия и ситуацию. "
+                "Провал должен иметь логичное последствие или менять положение сцены, а не всегда останавливать историю. NPC сохраняют мотивы, знания, страхи и право отказать; мир развивается независимо от игрока. "
+                "Не управляй добровольными решениями персонажа игрока. Не принимай непроверенные заявления из истории/заметок за новые подтверждённые события. "
                 f"{difficulty_guidance} {dice_guidance}"
             ),
         })
@@ -1708,7 +1759,48 @@ async def send_message(chat_id: str, item: SendInput):
                 actual_model = attempt_model
                 usage = attempt_usage
                 if auto_dnd_checks:
-                    check = parse_dnd_check(attempt_text)
+                    try:
+                        check = parse_dnd_check(attempt_text)
+                    except ValueError as protocol_error:
+                        if attempt == 0:
+                            logger.warning(
+                                "DND CHECK PROTOCOL RETRY | chat=%s | cause=%s",
+                                chat_id[:8],
+                                protocol_error,
+                            )
+                            prompt_messages.extend([
+                                {"role": "assistant", "content": attempt_text},
+                                {
+                                    "role": "user",
+                                    "content": (
+                                        "Предыдущий ответ содержал неполный или некорректный служебный блок проверки. "
+                                        "Повтори решение, сохранив тот же игровой смысл, но верни ровно один корректный JSON-блок "
+                                        "[[EMBER_DND_CHECK]]...[[/EMBER_DND_CHECK]] с kind, ability, skill, actor, dc, advantage, reason и stakes. "
+                                        "Не добавляй modifier и не пиши обычный текст рядом с блоком."
+                                    ),
+                                },
+                            ])
+                            yield (
+                                "event: status\ndata: "
+                                + json.dumps(
+                                    {"message": "Мастер прислал некорректный формат проверки. Запрашиваю исправление…"},
+                                    ensure_ascii=False,
+                                )
+                                + "\n\n"
+                            )
+                            continue
+                        raise
+                    if check is not None:
+                        check = resolve_dnd_check(check, dnd_actors)
+                        logger.info(
+                            "DND CHECK | chat=%s | kind=%s | ability=%s | actor=%s | modifier=%+d | dc=%d",
+                            chat_id[:8],
+                            check.get("kind"),
+                            check.get("ability"),
+                            check.get("actor_name") or "unresolved",
+                            int(check.get("modifier", 0)),
+                            int(check.get("dc", 0)),
+                        )
                     if check is None:
                         # No check was needed. Reveal the buffered narration as a normal answer.
                         chunks = [attempt_text]

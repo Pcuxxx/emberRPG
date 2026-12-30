@@ -25,6 +25,7 @@
     activeSend: null,
     inspectorVisible: true,
     inspectorPreferenceRequest: 0,
+    pageRenderSequence: 0,
   };
 
   const templates = {
@@ -276,6 +277,8 @@
     const root = document.documentElement;
     root.dataset.animations = settings.ui_animations === 'false' ? 'off' : 'on';
     root.dataset.density = settings.ui_density === 'compact' ? 'compact' : 'comfortable';
+    root.dataset.chatSize = ['small', 'normal', 'large'].includes(settings.chat_text_size)
+      ? settings.chat_text_size : 'normal';
   }
 
   function syncInspectorPanel() {
@@ -283,6 +286,7 @@
     const inspector = $('#inspector');
     const globalToggle = $('#toggle-inspector');
     const chatToggle = $('#chat-context-button');
+    const reopenToggle = $('#inspector-reopen');
     const activePage = state.page === 'chat';
     const visible = activePage && state.inspectorVisible;
     shell?.classList.toggle('inspector-open', visible);
@@ -301,6 +305,11 @@
     if (chatToggle) {
       chatToggle.textContent = visible ? 'Скрыть контекст' : 'Показать контекст';
       chatToggle.setAttribute('aria-expanded', String(visible));
+    }
+    if (reopenToggle) {
+      reopenToggle.hidden = !activePage || visible;
+      reopenToggle.setAttribute('aria-expanded', String(visible));
+      reopenToggle.title = 'Показать контекст сцены';
     }
   }
 
@@ -343,7 +352,6 @@ $$('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', ite
     renderTopbar();
     renderPage();
     syncInspectorPanel();
-    animatePageTransition();
   }
 
   function setModeMenu(open) {
@@ -403,6 +411,8 @@ $$('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', ite
 
   function renderPage() {
     if (!state.data) return;
+    const renderSequence = ++state.pageRenderSequence;
+    const pageName = state.page;
     renderSidebar();
     const pages = {
       chat: renderChatPage,
@@ -414,8 +424,28 @@ $$('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', ite
       api: renderApiPage,
       settings: renderSettingsPage,
     };
-    (pages[state.page] || renderChatPage)();
+    let result;
+    try {
+      result = (pages[pageName] || renderChatPage)();
+    } catch (error) {
+      toast('Не удалось открыть раздел: ' + error.message, 'error');
+      return;
+    }
     syncInspectorPanel();
+    const finishTransition = () => {
+      if (renderSequence === state.pageRenderSequence && pageName === state.page) {
+        animatePageTransition();
+      }
+    };
+    if (result && typeof result.then === 'function') {
+      Promise.resolve(result).then(finishTransition).catch((error) => {
+        if (renderSequence === state.pageRenderSequence && pageName === state.page) {
+          toast('Не удалось загрузить раздел: ' + error.message, 'error');
+        }
+      });
+    } else {
+      finishTransition();
+    }
   }
 
   function currentCharacter() {
@@ -451,9 +481,9 @@ $$('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', ite
         </div>
         <div class="composer-wrap">
           <form class="composer-inner" id="composer-form">
-            <textarea id="message-input" rows="2" placeholder="${state.currentMode === 'dnd' ? 'Опиши действие персонажа, задай вопрос мастеру или продолжи приключение…' : 'Опиши действие, задай вопрос или продолжи сцену…'} (Enter — отправить, Shift+Enter — новая строка)"></textarea>
+            <textarea id="message-input" rows="2" placeholder="${state.currentMode === 'dnd' ? 'Опиши попытку персонажа, задай вопрос мастеру или продолжи приключение…' : 'Опиши действие, задай вопрос или продолжи сцену…'} (${state.data.settings.send_on_enter === 'false' ? 'Ctrl+Enter — отправить' : 'Enter — отправить'}, Shift+Enter — новая строка)"></textarea>
             <div class="composer-tools">
-              <button type="button" class="tool-button" id="roll-button">⚄ Бросок кубика</button>
+              <button type="button" class="tool-button" id="roll-button" ${state.currentMode === 'dnd' && state.data.mode_settings?.dnd?.auto_dice_checks !== false ? 'hidden' : ''}>⚄ Бросок кубика</button>
               <button type="button" class="tool-button" id="prompt-preview-button">Промты активны: ${state.data.prompts.filter((p) => p.enabled).length}</button>
               <span class="composer-hint">${provider ? esc(provider.name) + (provider.model ? ` / ${esc(provider.model)}` : '') : 'API не выбран'}</span>
               <button type="button" class="stop-button" id="stop-generation" ${state.sending ? '' : 'hidden'}>Остановить</button>
@@ -507,10 +537,21 @@ $$('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', ite
       ? (content ? markdown(content) + '<span class="typing-caret"></span>' : '<span class="typing-indicator" aria-label="Генерация ответа"><i></i><i></i><i></i></span>')
       : markdown(content);
     const canCopy = !!String(message.content || '').trim() && !isStreaming;
+    const timestamp = state.data.settings.show_message_timestamps === 'true' && message.created_at
+      ? (() => {
+          const date = new Date(message.created_at);
+          return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('ru-RU', {
+            day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+          }).format(date);
+        })()
+      : '';
+    const timestampMarkup = timestamp
+      ? `<time class="message-timestamp" datetime="${esc(message.created_at)}">${esc(timestamp)}</time>`
+      : '';
     const copyButton = canCopy ? `<button class="message-copy" type="button" data-copy-id="${esc(message.id)}" title="Копировать сообщение" aria-label="Копировать сообщение"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="6" width="9" height="11" rx="1.5"/><path d="M12 6V4.5A1.5 1.5 0 0 0 10.5 3h-6A1.5 1.5 0 0 0 3 4.5v8A1.5 1.5 0 0 0 4.5 14H7"/></svg><span>Копировать</span></button>` : '';
     return `<article class="message ${isUser ? 'user' : 'assistant'}" data-message-id="${esc(message.id)}">
       <div class="message-avatar ${isUser ? 'message-avatar--user' : 'message-avatar--assistant'}">${messageAvatar(message)}</div>
-      <div class="message-body"><div class="message-meta"><strong>${esc(name)}</strong><span>${isUser ? 'Игрок' : (isInterrupted ? 'Прервано' : (isFailed ? 'Ошибка' : (isStreaming ? 'Печатает…' : 'Сцена')))}</span>${!isUser && message.original_content ? `<button class="message-original-toggle" data-original-toggle="${esc(message.id)}">Показать оригинал</button>` : ''}${copyButton}</div>
+      <div class="message-body"><div class="message-meta"><strong>${esc(name)}</strong><span>${isUser ? 'Игрок' : (isInterrupted ? 'Прервано' : (isFailed ? 'Ошибка' : (isStreaming ? 'Печатает…' : 'Сцена')))}</span>${!isUser && message.original_content ? `<button class="message-original-toggle" data-original-toggle="${esc(message.id)}">Показать оригинал</button>` : ''}${timestampMarkup}${copyButton}</div>
       <div class="message-text">${contentMarkup}</div>
       ${message.role === 'assistant' && (message.total_tokens || message.estimated_input_tokens) ? `<div class="message-usage">${message.total_tokens ? `${Number(message.input_tokens || 0).toLocaleString('ru-RU')} in · ${Number(message.output_tokens || 0).toLocaleString('ru-RU')} out · ${Number(message.total_tokens).toLocaleString('ru-RU')} tokens${Number(message.cached_tokens || 0) ? ` · cache read ${Number(message.cached_tokens).toLocaleString('ru-RU')}` : ''}${Number(message.cache_creation_tokens || 0) ? ` · cache write ${Number(message.cache_creation_tokens).toLocaleString('ru-RU')}` : ''} · API` : `≈${Number(message.estimated_input_tokens || 0).toLocaleString('ru-RU')} in · ≈${Number(message.estimated_output_tokens || 0).toLocaleString('ru-RU')} out · оценка`}</div>` : ''}
       ${isFailed ? '<div class="message-status">Генерация завершилась с ошибкой. Полученный до ошибки текст сохранён.</div>' : (isInterrupted ? '<div class="message-status">Генерация остановлена. Полученная часть ответа сохранена.</div>' : '')}</div>
@@ -556,7 +597,10 @@ $$('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', ite
     });
     $('#composer-form')?.addEventListener('submit', (event) => { event.preventDefault(); sendCurrentMessage(); });
     $('#message-input')?.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendCurrentMessage(); }
+      const enterSends = state.data.settings.send_on_enter !== 'false';
+      const shouldSend = event.key === 'Enter' && !event.shiftKey && !event.isComposing
+        && (enterSends || event.ctrlKey || event.metaKey);
+      if (shouldSend) { event.preventDefault(); sendCurrentMessage(); }
     });
     $('#message-input')?.addEventListener('input', (event) => {
       event.target.style.height = 'auto';
@@ -1843,6 +1887,13 @@ $$('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', ite
             <option value="comfortable" ${s.ui_density !== 'compact' ? 'selected' : ''}>Обычная</option>
             <option value="compact" ${s.ui_density === 'compact' ? 'selected' : ''}>Компактная</option>
           </select><span class="field-note">Компактный режим уменьшает промежутки и высоту элементов.</span></div>
+          <div class="field"><label>Размер текста сообщений</label><select name="chat_text_size">
+            <option value="small" ${s.chat_text_size === 'small' ? 'selected' : ''}>Маленький</option>
+            <option value="normal" ${!s.chat_text_size || s.chat_text_size === 'normal' ? 'selected' : ''}>Обычный</option>
+            <option value="large" ${s.chat_text_size === 'large' ? 'selected' : ''}>Крупный</option>
+          </select><span class="field-note">Меняет только размер текста сообщений.</span></div>
+          <div class="field full check-row"><label><input type="checkbox" name="show_message_timestamps" ${s.show_message_timestamps === 'true' ? 'checked' : ''}> Показывать время сообщений</label><span class="field-note">Время каждого сообщения отображается рядом с именем автора.</span></div>
+          <div class="field full check-row"><label><input type="checkbox" name="send_on_enter" ${s.send_on_enter !== 'false' ? 'checked' : ''}> Отправлять сообщение клавишей Enter</label><span class="field-note">При отключении Enter создаёт новую строку, а отправка выполняется сочетанием Ctrl+Enter или Cmd+Enter.</span></div>
           <div class="field full check-row"><label><input type="checkbox" name="ui_animations" ${s.ui_animations !== 'false' ? 'checked' : ''}> Анимации интерфейса</label><span class="field-note">Плавные переходы между разделами и небольшие состояния наведения. Системное ограничение движения браузера всё равно соблюдается.</span></div>
           <div class="field full check-row"><label><input type="checkbox" name="context_panel_default" ${s.context_panel_default !== 'false' ? 'checked' : ''}> Показывать контекстную панель по умолчанию</label><span class="field-note">Кнопка панели также доступна в верхней панели сцены. Выбранное состояние запоминается.</span></div>
           <div class="field full check-row"><label><input type="checkbox" name="confirm_before_delete" ${s.confirm_before_delete !== 'false' ? 'checked' : ''}> Подтверждать удаление</label><span class="field-note">Отключение убирает дополнительное подтверждение для удаления сцен, персонажей, миров и записей.</span></div>
@@ -1863,7 +1914,8 @@ $$('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', ite
       <div class="api-warning" style="margin-top:15px"><strong>Как работает память.</strong> Полная история остаётся локально. В каждый запрос попадают системные инструкции, краткая сводка, закреплённые факты, несколько старых фрагментов, найденных по ключевым словам и ограниченное окно последних сообщений. Подсчёт контекста до запроса приблизительный; точные цифры берутся из usage API, когда провайдер их возвращает.</div>
     </div>`;
     $('#app-preferences-form').addEventListener('submit', (event) => saveSettingsForm(event, [
-      'ui_density', 'ui_animations', 'context_panel_default', 'confirm_before_delete',
+      'ui_density', 'chat_text_size', 'ui_animations', 'show_message_timestamps',
+      'send_on_enter', 'context_panel_default', 'confirm_before_delete',
     ]));
     $('#persona-form').addEventListener('submit', (event) => saveSettingsForm(event, ['user_name','user_persona']));
     $('#translation-form').addEventListener('submit', (event) => saveSettingsForm(event, ['translation_language','auto_translate']));
@@ -1934,7 +1986,6 @@ $$('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', ite
     if (requestId !== state.modeSwitchRequest || state.currentMode !== mode) return;
     renderTopbar(); renderSidebar(); renderPage();
     syncInspectorPanel();
-    animatePageTransition();
   }
 
   async function boot() {
@@ -2007,6 +2058,8 @@ $$('.nav-item[data-page]').forEach((item) => item.classList.toggle('active', ite
   $('#open-settings').addEventListener('click', () => setPage('settings'));
   $('#inspector-close').addEventListener('click', () => setInspectorVisible(false));
   $('#toggle-inspector').addEventListener('click', () => setInspectorVisible(!state.inspectorVisible));
+
+  $('#inspector-reopen').addEventListener('click', () => setInspectorVisible(true));
 
   boot();
 })();

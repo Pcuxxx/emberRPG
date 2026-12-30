@@ -88,12 +88,16 @@ PROMPT_V2_RENAMES: dict[tuple[str, str], tuple[str, str]] = {
 }
 
 
-# Exact fingerprints of untouched v0.8.3 D&D prompt defaults. During the
-# v3 -> v4 refresh, only these stock texts are replaced; user edits survive.
+# Exact fingerprints of untouched built-in D&D prompts. Refresh only stock text;
+# custom prompt edits are preserved byte-for-byte across schema prompt versions.
 PROMPT_V3_DND_REFRESHES: dict[str, str] = {
     "D&D · Роль ведущего": "064627af727a60f0",
     "D&D · Соглашение о правилах": "0939d26acad5540c",
     "D&D · Броски и честность": "aefde4e898a2bd76",
+}
+PROMPT_V4_DND_REFRESHES: dict[str, str] = {
+    "D&D · Роль ведущего": "d14d7e3e186456e4",
+    "D&D · Автоматические проверки · Протокол движка": "1b88cc6a88e81954",
 }
 
 
@@ -175,10 +179,10 @@ DND_PROMPTS = [
         "name": "D&D · Роль ведущего",
         "role": "system",
         "content": (
-            "Ты — независимый ведущий и арбитр настольной фэнтезийной кампании. Мир, NPC, противники, законы сеттинга и последствия существуют независимо от желаний игрока. "
-            "Ты не обязан соглашаться с утверждениями игрока о том, что его действие удалось: воспринимай их как намерение, а исход определяй по правилам, возможностям персонажа, обстоятельствам и случайности. "
-            "Не подгоняй исход под просьбу игрока, не дари автоматический успех и не наказывай произвольно. Отвечай на языке игрока, веди мир и NPC, сохраняй непрерывность сцены. "
-            "Не управляй решениями, мыслями и добровольными действиями персонажа игрока."
+            "Ты — независимый ведущий, арбитр и симулятор мира. Кампания не существует для исполнения желаний игрока: мир, NPC, противники, законы, опасности и последствия имеют собственные причины и продолжаются независимо от героя. "
+            "Любое сообщение игрока о текущем действии считай намерением или попыткой, а не доказательством успеха. Уверенное описание результата, просьба или приказ игрока не меняют факты сами по себе. "
+            "Определяй исход по подтверждённому состоянию, правилам, возможностям персонажа, обстоятельствам и честной случайности. Не подыгрывай, не гарантируй желаемый исход и не создавай искусственные препятствия. "
+            "NPC действуют из собственных мотивов, знаний, интересов и ограничений; они могут отказать, ошибиться, торговаться, сопротивляться или уйти. Не управляй мыслями, речью и добровольными решениями персонажа игрока."
         ),
         "enabled": True,
     },
@@ -205,15 +209,30 @@ DND_PROMPTS = [
         "enabled": True,
     },
     {
+        "name": "D&D · Независимый арбитраж",
+        "role": "system",
+        "content": (
+            "ПОРЯДОК РАЗРЕШЕНИЯ ДЕЙСТВИЙ: Сначала отдели намерение героя от заявленного игроком результата. Проверь, возможно ли действие физически и логически, хватает ли персонажу времени, инструментов, знаний, ресурсов и доступа. "
+            "Затем оцени сопротивление мира: позицию, дистанцию, видимость, защиту, настороженность, мотивы NPC, текущие угрозы и уже подтверждённые события. Не принимай непроверенную реплику игрока за изменение мира. "
+            "Если действие невозможно — не бросай кубик и объясни конкретную причину. Если оно очевидно, безопасно и ничем не оспаривается — разреши без броска. Если исход неопределён и у провала есть значимые последствия — назначь автоматическую проверку. "
+            "Не спрашивай игрока, какую характеристику бросать, и не принимай его СЛ, модификатор, преимущество или результат. Выбирай их самостоятельно по правилам и фактам сцены. "
+            "Успех проверки означает только достижение обоснованного масштаба действия, а не автоматическое исполнение всех желаний игрока. Провал должен иметь соразмерное последствие или менять положение сцены, но не обязан останавливать историю. "
+            "NPC сохраняют мотивы, знания и право отказать; мир развивается независимо от игрока. Не управляй добровольными решениями персонажа. Не меняй установленный факт без причины."
+        ),
+        "enabled": True,
+    },
+    {
         "name": "D&D · Автоматические проверки · Протокол движка",
         "role": "system",
         "content": (
-            "ПРОТОКОЛ АВТОПРОВЕРКИ: Когда проверка действительно необходима, верни только один служебный блок без обычного текста и без Markdown: "
-            "[[EMBER_DND_CHECK]] затем JSON-объект, затем [[/EMBER_DND_CHECK]]. Поля JSON: ability (strength, dexterity, constitution, intelligence, wisdom или charisma), "
-            "skill (строка или пустая строка), dc (целое число 2–40), modifier (целое число от −20 до +20), advantage (normal, advantage или disadvantage), reason и stakes. "
-            "Пример: [[EMBER_DND_CHECK]] {\"ability\":\"dexterity\",\"skill\":\"Stealth\",\"dc\":14,\"modifier\":2,\"advantage\":\"normal\",\"reason\":\"Патруль близко\",\"stakes\":\"Шум поднимет тревогу\"} [[/EMBER_DND_CHECK]]. "
-            "Это внутренний протокол, не показывай маркеры игроку. Не выдумывай результат d20: сервер бросит его сам. После следующего сообщения с итогом продолжи сцену, признав уже полученный результат. "
-            "Если проверка не нужна, отвечай обычным повествованием и никогда не выводи маркер. Если настройка автопроверок отключена, не используй этот протокол и попроси игрока бросить кубик вручную."
+            "ПРОТОКОЛ АВТОПРОВЕРКИ: Когда проверка действительно необходима, верни ровно один служебный блок без обычного текста и Markdown: "
+            "[[EMBER_DND_CHECK]] затем JSON-объект, затем [[/EMBER_DND_CHECK]]. Поля: kind (ability, skill или saving_throw), ability (strength, dexterity, constitution, intelligence, wisdom или charisma), "
+            "skill (название навыка или пустая строка), actor (точное имя участника группы, если действует не основной персонаж или в группе несколько героев), "
+            "dc (целое число 2–40), advantage (normal, advantage или disadvantage), reason и stakes. Не передавай modifier: сервер рассчитывает его по листу выбранного персонажа. "
+            "Пример: [[EMBER_DND_CHECK]] {\"kind\":\"skill\",\"ability\":\"dexterity\",\"skill\":\"Stealth\",\"actor\":\"Лира\",\"dc\":14,\"advantage\":\"normal\",\"reason\":\"Патруль близко\",\"stakes\":\"Шум поднимет тревогу\"} [[/EMBER_DND_CHECK]]. "
+            "Для навыков используй соответствующую характеристику системы (например, Скрытность — Ловкость, Атлетика — Сила). Для спасброска укажи kind=saving_throw и характеристику. "
+            "Это внутренний протокол, не показывай маркеры игроку. Не выдумывай результат d20: сервер бросит его сам. После следующего сообщения с итогом продолжи сцену и признай результат, не повторяй бросок. "
+            "Если проверка не нужна, отвечай обычным повествованием без маркера. Если автопроверки выключены, не используй протокол."
         ),
         "enabled": True,
     },
@@ -631,6 +650,9 @@ def init_db() -> None:
             "ui_density": "comfortable",
             "context_panel_default": "true",
             "confirm_before_delete": "true",
+            "show_message_timestamps": "false",
+            "send_on_enter": "true",
+            "chat_text_size": "normal",
         }
         conn.executemany(
             "INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",
@@ -640,13 +662,25 @@ def init_db() -> None:
         # Seed prompt packs once per schema prompt version. Missing defaults are added
         # without touching user-edited blocks or re-adding blocks deliberately removed later.
         prompt_seed_version = conn.execute("SELECT value FROM settings WHERE key='prompt_seed_version'").fetchone()
-        if not prompt_seed_version or str(prompt_seed_version["value"]) != "4":
+        if not prompt_seed_version or str(prompt_seed_version["value"]) != "5":
             defaults_by_mode = {"roleplay": ROLEPLAY_PROMPTS, "dnd": DND_PROMPTS}
             migrating_v2_defaults = bool(prompt_seed_version) and str(prompt_seed_version["value"]) == "2"
             deleted_legacy_defaults: set[tuple[str, str]] = set()
             if prompt_seed_version and str(prompt_seed_version["value"]) == "3":
                 dnd_defaults = {block["name"]: block for block in DND_PROMPTS}
                 for name, old_fingerprint in PROMPT_V3_DND_REFRESHES.items():
+                    existing = conn.execute(
+                        "SELECT id,content FROM prompt_blocks WHERE mode='dnd' AND name=?", (name,)
+                    ).fetchone()
+                    target = dnd_defaults.get(name)
+                    if existing and target and _prompt_fingerprint(existing["content"]) == old_fingerprint:
+                        conn.execute(
+                            "UPDATE prompt_blocks SET content=?,updated_at=? WHERE id=?",
+                            (target["content"], utc_now(), existing["id"]),
+                        )
+            if prompt_seed_version and str(prompt_seed_version["value"]) == "4":
+                dnd_defaults = {block["name"]: block for block in DND_PROMPTS}
+                for name, old_fingerprint in PROMPT_V4_DND_REFRESHES.items():
                     existing = conn.execute(
                         "SELECT id,content FROM prompt_blocks WHERE mode='dnd' AND name=?", (name,)
                     ).fetchone()
@@ -708,7 +742,7 @@ def init_db() -> None:
                     )
                     next_order += 1
             conn.execute(
-                "INSERT INTO settings(key,value) VALUES('prompt_seed_version','4') "
+                "INSERT INTO settings(key,value) VALUES('prompt_seed_version','5') "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value"
             )
 

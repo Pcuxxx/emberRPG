@@ -236,7 +236,9 @@ class BrowserSmokeTests(unittest.TestCase):
                 "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'true'"
             )
             self.assertTrue(toggle.is_visible(), "The panel must remain reopenable after closing.")
-            toggle.click()
+            reopen = page.locator("#inspector-reopen")
+            self.assertTrue(reopen.is_visible(), "A visible edge tab must explain how to restore the panel.")
+            reopen.click()
             page.wait_for_function(
                 "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'false'"
             )
@@ -249,19 +251,64 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertTrue(page.locator("#page-content").evaluate("(node) => node.classList.contains('page-enter')"))
 
             form.locator('select[name="ui_density"]').select_option("compact")
+            form.locator('select[name="chat_text_size"]').select_option("large")
+            form.locator('input[name="show_message_timestamps"]').check()
+            form.locator('input[name="send_on_enter"]').uncheck()
             animations = form.locator('input[name="ui_animations"]')
             if animations.is_checked():
                 animations.uncheck()
             form.get_by_role("button", name="Сохранить параметры приложения").click()
             page.locator(".toast").filter(has_text="Настройки сохранены.").wait_for()
             self.assertEqual(page.locator("html").get_attribute("data-density"), "compact")
+            self.assertEqual(page.locator("html").get_attribute("data-chat-size"), "large")
             self.assertEqual(page.locator("html").get_attribute("data-animations"), "off")
+
+            page.locator('[data-page="chat"]').click()
+            composer = page.locator("#message-input")
+            composer.wait_for()
+            keyboard_result = composer.evaluate("""(node) => {
+              const plain = new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true});
+              node.dispatchEvent(plain);
+              const modified = new KeyboardEvent('keydown', {key:'Enter', ctrlKey:true, bubbles:true, cancelable:true});
+              node.dispatchEvent(modified);
+              return {plainPrevented: plain.defaultPrevented, modifiedPrevented: modified.defaultPrevented};
+            }""")
+            self.assertFalse(keyboard_result["plainPrevented"])
+            self.assertTrue(keyboard_result["modifiedPrevented"])
+
+            page.locator("#toggle-inspector").click()
+            page.wait_for_function(
+                "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'true'"
+            )
+            enabled = page.evaluate("""async () => {
+                const response = await fetch('/api/mode-settings/dnd', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({values: {auto_dice_checks: true}})
+                });
+                return response.ok;
+            }""")
+            self.assertTrue(enabled)
+            page.reload(wait_until="domcontentloaded")
+            page.locator(".chat-page").wait_for()
+            if page.locator("#inspector").get_attribute("aria-hidden") != "true":
+                page.locator("#toggle-inspector").click()
+            page.locator("#active-mode-trigger").click()
+            page.locator('[data-mode-option="dnd"]').click()
+            page.wait_for_function(
+                "() => document.getElementById('active-mode-label')?.textContent.includes('D&D')"
+            )
+            page.locator("#roll-button").wait_for(state="hidden")
+            self.assertFalse(
+                page.locator("#roll-button").is_visible(),
+                "The manual dice button should be hidden while D&D automatic checks are enabled.",
+            )
             self.assertEqual(errors, [])
         finally:
             page.close()
 
     def test_main_and_advanced_pages_have_no_horizontal_overflow_at_common_widths(self):
-        for width, height in ((1440, 900), (1024, 768), (768, 900), (390, 844)):
+        for width, height in ((1440, 900), (1024, 768), (820, 900), (768, 900), (684, 850), (390, 844)):
             for route in ("/", "/advanced"):
                 page, errors = self.new_page(width, height)
                 try:
@@ -271,7 +318,15 @@ class BrowserSmokeTests(unittest.TestCase):
                         """() => ({
                             viewport: document.documentElement.clientWidth,
                             document: document.documentElement.scrollWidth,
-                            body: document.body.scrollWidth
+                            body: document.body.scrollWidth,
+                            pageContent: (() => {
+                                const node = document.querySelector("#page-content");
+                                return node ? {
+                                    client: node.clientWidth,
+                                    scroll: node.scrollWidth,
+                                    overflowX: getComputedStyle(node).overflowX
+                                } : null;
+                            })()
                         })"""
                     )
                     self.assertLessEqual(
@@ -279,6 +334,17 @@ class BrowserSmokeTests(unittest.TestCase):
                         dimensions["viewport"] + 2,
                         f"Horizontal overflow on {route} at {width}px: {dimensions}",
                     )
+                    if route == "/" and dimensions["pageContent"]:
+                        self.assertEqual(
+                            dimensions["pageContent"]["overflowX"],
+                            "hidden",
+                            f"Chat horizontal overflow must be clipped at {width}px: {dimensions['pageContent']}",
+                        )
+                        self.assertLessEqual(
+                            dimensions["pageContent"]["scroll"],
+                            dimensions["pageContent"]["client"] + 18,
+                            f"Chat content exceeds its viewport beyond scrollbar tolerance at {width}px: {dimensions['pageContent']}",
+                        )
                     self.assertEqual(errors, [], f"JavaScript errors on {route} at {width}px")
                 finally:
                     page.close()
