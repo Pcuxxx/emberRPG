@@ -555,7 +555,10 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         }})
         chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Empty answer"}).json()
 
+        attempts = []
+
         async def empty_stream(_provider, _messages, _generation):
+            attempts.append(len(attempts) + 1)
             if False:
                 yield {}
 
@@ -565,7 +568,9 @@ class APIIntegrationTests(TemporaryDatabaseCase):
                 json={"message": "Start the scene."},
             )
         self.assertEqual(response.status_code, 200)
+        self.assertIn("event: status", response.text)
         self.assertIn("event: error", response.text)
+        self.assertEqual(len(attempts), 2)
         saved = self.client.get(f"/api/chats/{chat['id']}").json()
         assistant = [message for message in saved["messages"] if message["role"] == "assistant"][-1]
         self.assertEqual(assistant["status"], "failed")
