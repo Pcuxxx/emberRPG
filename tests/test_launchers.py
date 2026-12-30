@@ -199,6 +199,15 @@ class LauncherTests(unittest.TestCase):
         self.assertIn('id="chat-export-button"', source)
         self.assertIn("/export", source)
 
+    def test_character_editor_autosaves_drafts_and_ignores_backdrop_dismissal(self):
+        source = (ROOT / "static/app.js").read_text(encoding="utf-8")
+        self.assertIn("ember:character-draft:new", source)
+        self.assertIn("function readCharacterDraft(", source)
+        self.assertIn("function clearCharacterDraft(", source)
+        self.assertIn("dismissOnBackdrop: false", source)
+        self.assertIn("character-close-confirm", source)
+        self.assertIn("modalCloseGuard", source)
+
     def test_mobile_and_reduced_motion_styles_exist(self):
         source = (ROOT / "static/styles.css").read_text(encoding="utf-8")
         self.assertIn("@media (max-width:820px)", source)
@@ -208,14 +217,14 @@ class LauncherTests(unittest.TestCase):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
         stylesheets = [line for line in html.splitlines() if 'rel="stylesheet"' in line]
         self.assertEqual(len(stylesheets), 1)
-        self.assertIn("styles.css?v=0.8.2", stylesheets[0])
+        self.assertIn("styles.css?v=0.8.3", stylesheets[0])
         self.assertNotIn("theme-022.css", html)
         self.assertNotIn("ember-polish.css", html)
 
     def test_current_brand_asset_is_the_svg_monogram(self):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
-        self.assertIn('href="/static/icon.svg?v=0.8.2"', html)
-        self.assertIn('src="/static/icon.svg?v=0.8.2"', html)
+        self.assertIn('href="/static/icon.svg?v=0.8.3"', html)
+        self.assertIn('src="/static/icon.svg?v=0.8.3"', html)
 
 
 if __name__ == "__main__":

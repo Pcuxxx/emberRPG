@@ -826,11 +826,18 @@
 
   let modalReturnFocus = null;
 
-  function openModal(title, body, onReady) {
+  let modalCloseGuard = null;
+  let modalBackdropDismiss = true;
+
+  function openModal(title, body, onReady, options = {}) {
+    modalCloseGuard = null;
+    modalBackdropDismiss = options.dismissOnBackdrop !== false;
     modalReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     $('#modal-root').innerHTML = `<div class="modal-backdrop" id="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-head"><h2 id="modal-title">${esc(title)}</h2><button class="modal-close" id="modal-close" aria-label="Закрыть">×</button></div><div class="modal-body">${body}</div></section></div>`;
     $('#modal-close').addEventListener('click', closeModal);
-    $('#modal-backdrop').addEventListener('click', (event) => { if (event.target.id === 'modal-backdrop') closeModal(); });
+    $('#modal-backdrop').addEventListener('click', (event) => {
+      if (modalBackdropDismiss && event.target.id === 'modal-backdrop') closeModal();
+    });
     if (onReady) onReady();
     document.addEventListener('keydown', escapeModalOnce);
     requestAnimationFrame(() => {
@@ -859,6 +866,7 @@
   let modalDismissCallback = null;
 
   function closeModal() {
+    if (modalCloseGuard && modalCloseGuard() === false) return;
     document.removeEventListener('keydown', escapeModalOnce);
     if (modalDismissCallback) {
       const dismiss = modalDismissCallback;
@@ -866,6 +874,8 @@
       dismiss();
     }
     $('#modal-root').innerHTML = '';
+    modalCloseGuard = null;
+    modalBackdropDismiss = true;
     if (modalReturnFocus?.isConnected) modalReturnFocus.focus({ preventScroll: true });
     modalReturnFocus = null;
   }
@@ -1255,35 +1265,133 @@
     });
   }
 
+  function readCharacterDraft(key) {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(key) || 'null');
+      if (!parsed || parsed.version !== 1 || !parsed.fields || typeof parsed.fields !== 'object') return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function clearCharacterDraft(key) {
+    try { localStorage.removeItem(key); } catch { /* Storage may be disabled by the browser. */ }
+  }
+
   function openCharacterModal(character = null) {
     const c = character || {
       name: '', subtitle: '', race: '', character_class: '', abilities: '', backstory: '',
       goals: '', equipment: '', description: '', personality: '', scenario: '',
       first_message: '', examples: '', tags: [],
     };
+    const draftKey = character ? `ember:character-draft:${character.id}` : 'ember:character-draft:new';
+    const restoredDraft = readCharacterDraft(draftKey);
+    const formCharacter = { ...c, ...(restoredDraft?.fields || {}) };
+    const tagsValue = Array.isArray(formCharacter.tags)
+      ? formCharacter.tags.join(', ')
+      : String(formCharacter.tags || '');
+
     openModal(character ? 'Редактировать персонажа' : 'Новый персонаж', `
       <form id="character-form">
+        <div class="character-draft-note" id="character-draft-note" role="status" aria-live="polite">${restoredDraft ? 'Восстановлен предыдущий черновик. ' : ''}Изменения автоматически сохраняются в этом браузере.</div>
+        <div class="character-close-warning" id="character-close-warning" role="status" aria-live="polite" hidden>
+          <div class="character-close-copy">
+            <strong>Есть несохранённые изменения</strong>
+            <span id="character-close-message">Черновик сохранён локально. Его можно будет восстановить при следующем открытии.</span>
+          </div>
+          <div class="character-close-actions">
+            <button type="button" class="secondary-button" id="character-stay">Остаться</button>
+            <button type="button" class="primary-button" id="character-close-confirm">Закрыть, оставить черновик</button>
+          </div>
+        </div>
         <div class="modal-form-grid">
-          ${renderAIField('character','name','Имя *',c.name,'Имя персонажа',{required:true,multiline:false})}
-          ${renderAIField('character','subtitle','Роль / титул',c.subtitle,'Например, капитан городской стражи',{multiline:false})}
-          ${renderAIField('character','race','Раса / происхождение',c.race,'Например, человек из северных княжеств',{multiline:false})}
-          ${renderAIField('character','character_class','Класс / архетип',c.character_class,'Например, следопыт или боевой маг',{multiline:false})}
-          ${renderAIField('character','description','Описание и внешность',c.description,'Внешность, возраст, одежда и заметные детали…',{full:true,minHeight:100})}
-          ${renderAIField('character','personality','Характер и манера общения',c.personality,'Мотивация, привычки, сильные и слабые стороны, стиль речи…',{full:true,minHeight:100})}
-          ${renderAIField('character','abilities','Способности',c.abilities,'Способности, эффекты, ограничения и цена применения…',{full:true,minHeight:115})}
-          ${renderAIField('character','backstory','История персонажа',c.backstory,'Происхождение, ключевые события и важные отношения…',{full:true,minHeight:105})}
-          ${renderAIField('character','goals','Цели и мотивация',c.goals,'Ближайшая цель, долгосрочное стремление и личный конфликт…',{full:true,minHeight:85})}
-          ${renderAIField('character','equipment','Снаряжение',c.equipment,'Оружие, инструменты и личные вещи…',{full:true,minHeight:80})}
-          ${renderAIField('character','scenario','Сценарий / текущая ситуация',c.scenario,'Точка входа в сцену и отношения с игроком…',{full:true,minHeight:95})}
-          ${renderAIField('character','first_message','Первое сообщение',c.first_message,'Стартовая реплика персонажа…',{full:true,minHeight:110})}
-          ${renderAIField('character','examples','Примеры диалогов',c.examples,'Несколько коротких примеров, показывающих голос персонажа…',{full:true,minHeight:100})}
-          <div class="modal-field full"><label>Теги через запятую</label><input name="tags" value="${esc((c.tags || []).join(', '))}" placeholder="фэнтези, NPC, спутник"></div>
+          ${renderAIField('character','name','Имя *',formCharacter.name,'Имя персонажа',{required:true,multiline:false})}
+          ${renderAIField('character','subtitle','Роль / титул',formCharacter.subtitle,'Например, капитан городской стражи',{multiline:false})}
+          ${renderAIField('character','race','Раса / происхождение',formCharacter.race,'Например, человек из северных княжеств',{multiline:false})}
+          ${renderAIField('character','character_class','Класс / архетип',formCharacter.character_class,'Например, следопыт или боевой маг',{multiline:false})}
+          ${renderAIField('character','description','Описание и внешность',formCharacter.description,'Внешность, возраст, одежда и заметные детали…',{full:true,minHeight:100})}
+          ${renderAIField('character','personality','Характер и манера общения',formCharacter.personality,'Мотивация, привычки, сильные и слабые стороны, стиль речи…',{full:true,minHeight:100})}
+          ${renderAIField('character','abilities','Способности',formCharacter.abilities,'Способности, эффекты, ограничения и цена применения…',{full:true,minHeight:115})}
+          ${renderAIField('character','backstory','История персонажа',formCharacter.backstory,'Происхождение, ключевые события и важные отношения…',{full:true,minHeight:105})}
+          ${renderAIField('character','goals','Цели и мотивация',formCharacter.goals,'Ближайшая цель, долгосрочное стремление и личный конфликт…',{full:true,minHeight:85})}
+          ${renderAIField('character','equipment','Снаряжение',formCharacter.equipment,'Оружие, инструменты и личные вещи…',{full:true,minHeight:80})}
+          ${renderAIField('character','scenario','Сценарий / текущая ситуация',formCharacter.scenario,'Точка входа в сцену и отношения с игроком…',{full:true,minHeight:95})}
+          ${renderAIField('character','first_message','Первое сообщение',formCharacter.first_message,'Стартовая реплика персонажа…',{full:true,minHeight:110})}
+          ${renderAIField('character','examples','Примеры диалогов',formCharacter.examples,'Несколько коротких примеров, показывающих голос персонажа…',{full:true,minHeight:100})}
+          <div class="modal-field full"><label>Теги через запятую</label><input name="tags" value="${esc(tagsValue)}" placeholder="фэнтези, NPC, спутник"></div>
         </div>
         <div class="modal-footer">${character ? '<button type="button" class="danger-button" id="delete-character">Удалить</button>' : ''}<span style="flex:1"></span><button type="button" class="secondary-button" id="character-cancel">Отмена</button><button type="submit" class="primary-button">Сохранить</button></div>
       </form>`, () => {
       const form = $('#character-form');
+      let dirty = Boolean(restoredDraft);
+      let allowClose = false;
+      let draftTimer = null;
       wireAIGeneration(form);
+
+      const persistDraft = () => {
+        if (draftTimer) {
+          clearTimeout(draftTimer);
+          draftTimer = null;
+        }
+        const fields = Object.fromEntries(new FormData(form).entries());
+        try {
+          localStorage.setItem(draftKey, JSON.stringify({
+            version: 1,
+            savedAt: new Date().toISOString(),
+            fields,
+          }));
+          $('#character-draft-note').textContent = 'Черновик сохранён локально. Можно закрыть окно и продолжить позже.';
+          return true;
+        } catch (error) {
+          console.warn('Character draft could not be saved:', error);
+          $('#character-draft-note').textContent = 'Не удалось сохранить черновик в браузере. Не закрывай окно, пока не скопируешь текст.';
+          return false;
+        }
+      };
+
+      const scheduleDraftSave = () => {
+        dirty = true;
+        $('#character-draft-note').textContent = 'Сохраняю черновик…';
+        if (draftTimer) clearTimeout(draftTimer);
+        draftTimer = setTimeout(persistDraft, 150);
+      };
+
+      const showCloseWarning = (saved) => {
+        const warning = $('#character-close-warning');
+        const message = $('#character-close-message');
+        const confirmButton = $('#character-close-confirm');
+        warning.hidden = false;
+        message.textContent = saved
+          ? 'Черновик сохранён локально. Его можно будет восстановить при следующем открытии.'
+          : 'Браузер не смог сохранить черновик. Оставь окно открытым и скопируй текст в безопасное место.';
+        confirmButton.disabled = !saved;
+        confirmButton.textContent = saved ? 'Закрыть, оставить черновик' : 'Не закрывать окно';
+      };
+
+      form.addEventListener('input', scheduleDraftSave);
+      form.addEventListener('change', scheduleDraftSave);
+      form.addEventListener('focusout', () => {
+        if (dirty) persistDraft();
+      });
+
+      modalCloseGuard = () => {
+        if (allowClose || !dirty) return true;
+        showCloseWarning(persistDraft());
+        return false;
+      };
+
+      $('#character-stay').addEventListener('click', () => {
+        $('#character-close-warning').hidden = true;
+      });
+      $('#character-close-confirm').addEventListener('click', () => {
+        if (!persistDraft()) return;
+        allowClose = true;
+        modalCloseGuard = null;
+        closeModal();
+      });
       $('#character-cancel').addEventListener('click', closeModal);
+
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
         const f = new FormData(event.currentTarget);
@@ -1292,6 +1400,11 @@
         payload.tags = String(payload.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
         try {
           await api('/api/characters', { method: 'POST', body: JSON.stringify(payload) });
+          if (draftTimer) clearTimeout(draftTimer);
+          clearCharacterDraft(draftKey);
+          dirty = false;
+          allowClose = true;
+          modalCloseGuard = null;
           closeModal(); await loadBootstrap(false); renderPage(); toast('Карточка сохранена.');
         } catch (error) { toast(error.message, 'error'); }
       });
@@ -1299,10 +1412,15 @@
         if (!await confirmInApp('Удалить персонажа', `Персонаж «${character.name}» будет удалён из библиотеки.`)) return;
         try {
           await api(`/api/characters/${character.id}`, { method: 'DELETE' });
+          if (draftTimer) clearTimeout(draftTimer);
+          clearCharacterDraft(draftKey);
+          dirty = false;
+          allowClose = true;
+          modalCloseGuard = null;
           closeModal(); await loadBootstrap(false); renderPage(); toast('Персонаж удалён.');
         } catch (error) { toast(error.message, 'error'); }
       });
-    });
+    }, { dismissOnBackdrop: false });
   }
 
   async function importCharacterFile(event) {

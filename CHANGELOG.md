@@ -1,3 +1,12 @@
+## 0.8.3 — 2026-12-30
+
+- Prevent character editor from closing on backdrop clicks.
+- Autosave character form drafts to browser local storage and restore them when the editor is reopened, including after a page reload.
+- Add an in-dialog close warning with an explicit option to keep the draft.
+- Keep the draft until the character is successfully saved or deleted.
+- Add Playwright coverage for backdrop clicks, draft recovery, reload persistence, and successful save.
+- Bump application and frontend cache-busting versions to 0.8.3.
+
 ## 0.8.2 — 2026-12-30
 
 - Extract API profile validation, persistence, secret handling, model metadata, connection testing, and model catalogue routes into `provider_routes.py`.
