@@ -146,6 +146,110 @@
     return blocks.join('');
   }
 
+  const STREAM_REVEAL_CHARS_PER_SECOND = 58;
+
+  function createMessageRevealer(message) {
+    let pending = [];
+    let timer = null;
+    let lastTick = 0;
+    let budget = 0;
+    let cancelled = false;
+    let finishRequested = false;
+    let resolveFinish = null;
+
+    const schedule = (delay = 20) => {
+      if (timer !== null || cancelled) return;
+      timer = setTimeout(tick, delay);
+    };
+
+    const tick = () => {
+      timer = null;
+      if (cancelled) return;
+      const now = performance.now();
+      const elapsed = lastTick ? Math.min(120, now - lastTick) : 20;
+      lastTick = now;
+      budget += elapsed * STREAM_REVEAL_CHARS_PER_SECOND / 1000;
+      const count = Math.min(pending.length, Math.floor(budget));
+      if (count > 0) {
+        const part = pending.splice(0, count).join('');
+        message.revealedContent = (message.revealedContent || '') + part;
+        budget -= count;
+        updateLastAssistant(message);
+      }
+
+      if (pending.length) {
+        const last = message.revealedContent.slice(-1);
+        const pause = '.!?…'.includes(last) ? 92 : ',;:'.includes(last) ? 48 : last === '\n' ? 32 : 20;
+        schedule(pause);
+      } else if (finishRequested) {
+        message.revealedContent = message.content || message.revealedContent || '';
+        updateLastAssistant(message);
+        const resolve = resolveFinish;
+        resolveFinish = null;
+        resolve?.();
+      }
+    };
+
+    return {
+      append(text) {
+        if (!text || cancelled) return;
+        pending.push(...Array.from(String(text)));
+        schedule();
+      },
+      replace(text) {
+        if (cancelled) return;
+        pending = Array.from(String(text || ''));
+        message.revealedContent = '';
+        budget = 0;
+        lastTick = 0;
+        updateLastAssistant(message);
+        schedule(16);
+      },
+      finish() {
+        finishRequested = true;
+        if (cancelled) return Promise.resolve();
+        if (!pending.length) {
+          message.revealedContent = message.content || message.revealedContent || '';
+          updateLastAssistant(message);
+          return Promise.resolve();
+        }
+        schedule();
+        return new Promise((resolve) => { resolveFinish = resolve; });
+      },
+      cancel() {
+        cancelled = true;
+        pending = [];
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+        const resolve = resolveFinish;
+        resolveFinish = null;
+        resolve?.();
+      },
+    };
+  }
+
+  async function writeClipboard(text) {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch {
+        // Fall back to the selection-based API for restricted browser contexts.
+      }
+    }
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.setAttribute('readonly', '');
+    field.style.position = 'fixed';
+    field.style.left = '-9999px';
+    field.style.top = '0';
+    document.body.append(field);
+    field.select();
+    const copied = document.execCommand('copy');
+    field.remove();
+    if (!copied) throw new Error('Буфер обмена недоступен в этом окне браузера.');
+  }
+
   function toast(message, kind = 'success') {
     const node = document.createElement('div');
     node.className = `toast${kind === 'error' ? ' error' : ''}`;
@@ -300,17 +404,32 @@
     }
   }
 
+  function messageAvatar(message) {
+    if (message.role === 'user') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.3"/><path d="M5.5 19c.8-3.1 3.1-4.8 6.5-4.8s5.7 1.7 6.5 4.8"/></svg>';
+    }
+    if (message.model === 'Dice roller') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 3.8 10.1 2.7a2 2 0 0 1 1.4 2.4l-2.7 10.2a2 2 0 0 1-2.4 1.4L4.3 17.8a2 2 0 0 1-1.4-2.4L5.6 5.2A2 2 0 0 1 8 3.8Z"/><path d="m8 8 .1.1M15.7 9.9v.1M8.2 14.7v.1m5.4 1.4v.1"/></svg>';
+    }
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.1 2.8c.5 3.1 4.5 4.4 5.8 7.7 1.5 3.8-.8 8.2-5.8 9.1-4.1.7-7.5-2-7.5-6 0-2.6 1.4-4.7 3.7-6.7-.1 2.5.8 3.5 1.9 3.9.4-3.1 2.2-5.6 1.9-8Z"/><path d="M12.1 13.2c-1.7 1.1-2.1 2.3-1.8 3.4.3 1 1.1 1.5 2 1.4 1.1-.1 1.8-1 1.8-2 0-1.1-.7-2-2-2.8Z"/></svg>';
+  }
+
   function renderMessage(message) {
     const isUser = message.role === 'user';
     const name = isUser ? (state.data.settings.user_name || 'Вы') : (message.model === 'Dice roller' ? 'Бросок кубика' : (currentCharacter()?.name || 'Рассказчик'));
-    const avatar = isUser ? (state.data.settings.user_name || 'И').slice(0, 1).toUpperCase() : (currentCharacter()?.name || 'Э').slice(0, 1).toUpperCase();
     const isFailed = message.status === 'failed';
     const isInterrupted = message.status === 'interrupted';
-    const content = message.content || (message.status === 'streaming' ? '<span class="typing-caret"></span>' : '');
+    const isStreaming = message.status === 'streaming';
+    const content = isStreaming ? (message.revealedContent || '') : (message.content || '');
+    const contentMarkup = isStreaming
+      ? (content ? markdown(content) + '<span class="typing-caret"></span>' : '<span class="typing-indicator" aria-label="Генерация ответа"><i></i><i></i><i></i></span>')
+      : markdown(content);
+    const canCopy = !!String(message.content || '').trim() && !isStreaming;
+    const copyButton = canCopy ? `<button class="message-copy" type="button" data-copy-id="${esc(message.id)}" title="Копировать сообщение" aria-label="Копировать сообщение"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="6" width="9" height="11" rx="1.5"/><path d="M12 6V4.5A1.5 1.5 0 0 0 10.5 3h-6A1.5 1.5 0 0 0 3 4.5v8A1.5 1.5 0 0 0 4.5 14H7"/></svg><span>Копировать</span></button>` : '';
     return `<article class="message ${isUser ? 'user' : 'assistant'}" data-message-id="${esc(message.id)}">
-      <div class="message-avatar">${esc(avatar)}</div>
-      <div class="message-body"><div class="message-meta"><strong>${esc(name)}</strong><span>${isUser ? 'Игрок' : (isInterrupted ? 'Прервано' : (isFailed ? 'Ошибка' : 'Сцена'))}</span>${!isUser && message.original_content ? `<button class="message-original-toggle" data-original-toggle="${esc(message.id)}">Показать оригинал</button>` : ''}<button class="message-copy" data-copy-id="${esc(message.id)}">Копировать</button></div>
-      <div class="message-text">${message.status === 'streaming' && !message.content ? '<span class="typing-caret"></span>' : markdown(content)}</div>
+      <div class="message-avatar ${isUser ? 'message-avatar--user' : 'message-avatar--assistant'}">${messageAvatar(message)}</div>
+      <div class="message-body"><div class="message-meta"><strong>${esc(name)}</strong><span>${isUser ? 'Игрок' : (isInterrupted ? 'Прервано' : (isFailed ? 'Ошибка' : (isStreaming ? 'Печатает…' : 'Сцена')))}</span>${!isUser && message.original_content ? `<button class="message-original-toggle" data-original-toggle="${esc(message.id)}">Показать оригинал</button>` : ''}${copyButton}</div>
+      <div class="message-text">${contentMarkup}</div>
       ${message.role === 'assistant' && (message.total_tokens || message.estimated_input_tokens) ? `<div class="message-usage">${message.total_tokens ? `${Number(message.input_tokens || 0).toLocaleString('ru-RU')} in · ${Number(message.output_tokens || 0).toLocaleString('ru-RU')} out · ${Number(message.total_tokens).toLocaleString('ru-RU')} tokens${Number(message.cached_tokens || 0) ? ` · cache read ${Number(message.cached_tokens).toLocaleString('ru-RU')}` : ''}${Number(message.cache_creation_tokens || 0) ? ` · cache write ${Number(message.cache_creation_tokens).toLocaleString('ru-RU')}` : ''} · API` : `≈${Number(message.estimated_input_tokens || 0).toLocaleString('ru-RU')} in · ≈${Number(message.estimated_output_tokens || 0).toLocaleString('ru-RU')} out · оценка`}</div>` : ''}
       ${isFailed ? '<div class="message-status">Генерация завершилась с ошибкой. Полученный до ошибки текст сохранён.</div>' : (isInterrupted ? '<div class="message-status">Генерация остановлена. Полученная часть ответа сохранена.</div>' : '')}</div>
     </article>`;
@@ -388,11 +507,24 @@
     });
     $('#empty-api')?.addEventListener('click', () => setPage('api'));
     $('#empty-character')?.addEventListener('click', () => { setPage('characters'); openCharacterModal(); });
-    $$('[data-copy-id]').forEach((button) => button.addEventListener('click', async () => {
+    $('[data-copy-id]').forEach((button) => button.addEventListener('click', async () => {
       const message = state.messages.find((item) => item.id === button.dataset.copyId);
-      if (!message) return;
-      try { await navigator.clipboard.writeText(message.content); toast('Сообщение скопировано.'); }
-      catch { toast('Браузер не разрешил доступ к буферу обмена.', 'error'); }
+      if (!message?.content) return;
+      const originalMarkup = button.innerHTML;
+      try {
+        await writeClipboard(message.content);
+        button.classList.add('is-copied');
+        button.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg><span>Скопировано</span>';
+        toast('Сообщение скопировано.');
+        setTimeout(() => {
+          if (button.isConnected) {
+            button.innerHTML = originalMarkup;
+            button.classList.remove('is-copied');
+          }
+        }, 1500);
+      } catch (error) {
+        toast(error.message || 'Не удалось скопировать сообщение.', 'error');
+      }
     }));
   }
 
@@ -401,6 +533,7 @@
     const active = state.activeSend;
     if (!active) return;
     active.silentStop = !!options.silent;
+    active.revealer?.cancel();
     if (active.message) {
       active.message.status = 'interrupted';
       if (!active.message.content) active.message.content = 'Генерация остановлена пользователем.';
@@ -434,7 +567,8 @@
       status: 'streaming',
       model: '',
     };
-    const active = { controller, chatId: requestChatId, message: assistantMessage, silentStop: false };
+    const revealer = createMessageRevealer(assistantMessage);
+    const active = { controller, chatId: requestChatId, message: assistantMessage, revealer, silentStop: false };
     state.activeSend = active;
     state.sending = true;
     state.messages.push(
@@ -482,7 +616,7 @@
           if (eventLine.includes('delta')) {
             generated += payload.text || '';
             assistantMessage.content = generated;
-            updateLastAssistant(assistantMessage);
+            revealer.append(payload.text || '');
           } else if (eventLine.includes('meta')) {
             assistantMessage.model = payload.model || assistantMessage.model;
           } else if (eventLine.includes('translation_start')) {
@@ -493,15 +627,16 @@
             assistantMessage.original_content = generated;
             assistantMessage.content = payload.text || generated;
             generated = assistantMessage.content;
-            updateLastAssistant(assistantMessage);
+            revealer.replace(generated);
           } else if (eventLine.includes('status')) {
-            toast(payload.message || 'Обновление памяти', 'error');
+            toast(payload.message || 'Обновление памяти');
           } else if (eventLine.includes('error')) {
             streamError = payload.message || 'Ошибка генерации';
           }
         }
       }
       if (streamError) throw new Error(streamError);
+      await revealer.finish();
       if (state.activeSend === active) {
         state.activeSend = null;
         state.sending = false;
@@ -513,6 +648,8 @@
       }
     } catch (error) {
       const aborted = error?.name === 'AbortError' || controller.signal.aborted;
+      if (aborted) revealer.cancel();
+      else await revealer.finish();
       const local = state.chatId === requestChatId
         ? state.messages.find((item) => item.id === assistantMessage.id)
         : null;
@@ -555,7 +692,10 @@
     const node = stream?.querySelector(`[data-message-id="${CSS.escape(message.id)}"] .message-text`);
     if (node) {
       const wasNearBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 120;
-      node.innerHTML = markdown(message.content) + '<span class="typing-caret"></span>';
+      const visible = message.revealedContent || '';
+      node.innerHTML = visible
+        ? markdown(visible) + '<span class="typing-caret"></span>'
+        : '<span class="typing-indicator" aria-label="Генерация ответа"><i></i><i></i><i></i></span>';
       if (wasNearBottom) stream.scrollTop = stream.scrollHeight;
     }
   }
