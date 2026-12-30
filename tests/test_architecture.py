@@ -452,15 +452,15 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.7.6")
+        self.assertEqual(response.json()["version"], "0.8.0")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("RPG workspace", response.text)
-        self.assertIn("v0.7.6", response.text)
-        self.assertIn("/static/icon.svg?v=0.7.6", response.text)
-        self.assertIn("/static/styles.css?v=0.7.6", response.text)
+        self.assertIn("v0.8.0", response.text)
+        self.assertIn("/static/icon.svg?v=0.8.0", response.text)
+        self.assertIn("/static/styles.css?v=0.8.0", response.text)
 
     def test_chat_transcript_is_paginated_without_losing_older_messages(self):
         chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Long transcript"}).json()
