@@ -150,13 +150,19 @@ def build_context(
     pending_user_message: str = "",
 ) -> tuple[list[dict[str, str]], dict[str, Any]]:
     try:
-        recent_max_messages = max(0, int(mode_settings.get("recent_max_messages", 100)))
+        recent_max_messages = effective_recent_limit
     except (TypeError, ValueError):
         recent_max_messages = 100
     # Pull only the tail that can contribute to live context. A zero setting
     # means "no configured limit", but the safety cap avoids materializing an
     # unbounded transcript in Python; token budgets still select the final tail.
-    history_scan_limit = recent_max_messages or 5000
+    effective_recent_limit = min(recent_max_messages or 5000, 5000)
+    # The current message has not been persisted yet. Reserve one slot for it
+    # so recent_max_messages remains the total prompt-history limit.
+    history_scan_limit = max(
+        0,
+        effective_recent_limit - (1 if pending_user_message.strip() else 0),
+    )
     with db() as conn:
         prompt_rows = conn.execute(
             "SELECT * FROM prompt_blocks WHERE mode=? AND enabled=1 ORDER BY order_index ASC, rowid ASC", (mode,)
