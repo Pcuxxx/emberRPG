@@ -153,6 +153,7 @@
     let timer = null;
     let lastTick = 0;
     let budget = 0;
+    let lastPauseAtLength = -1;
     let cancelled = false;
     let finishRequested = false;
     let resolveFinish = null;
@@ -183,11 +184,12 @@
       if (pending.length) {
         const last = message.revealedContent.slice(-1);
         const pause = '.!?…'.includes(last) ? 92 : ',;:'.includes(last) ? 48 : last === '\n' ? 32 : 20;
-        if (pause > 20) {
+        if (pause > 20 && message.revealedContent.length !== lastPauseAtLength) {
+          lastPauseAtLength = message.revealedContent.length;
           budget = 0;
           schedule(pause, true);
         } else {
-          schedule(pause);
+          schedule(20);
         }
       } else if (finishRequested) {
         message.revealedContent = message.content || message.revealedContent || '';
