@@ -23,7 +23,6 @@ from pydantic import BaseModel, Field
 from database import DB_PATH, db, new_id, utc_now
 from providers import complete_text
 from provider_routes import get_provider
-from providers import complete_text
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
