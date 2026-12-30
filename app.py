@@ -24,11 +24,9 @@ from providers import (
     ProviderHTTPError,
     complete_text,
     create_http_client,
-    fetch_models,
     safe_provider,
     set_shared_http_client,
     stream_completion_events,
-    test_provider,
 )
 from generation_manager import (
     HEARTBEAT_INTERVAL_SECONDS,
@@ -38,12 +36,12 @@ from generation_manager import (
     touch_generation,
 )
 from advanced_features import build_advanced_context, init_advanced_db, router as advanced_router
-from security import encrypt_secret
+from provider_routes import get_model_metadata, get_provider, router as provider_router
 from google_translate import translate_with_google
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 logger = logging.getLogger("ember")
 # Keep background lease timers isolated from tests or subsystems that patch
 # asyncio.sleep to accelerate provider retry/backoff paths.
@@ -108,6 +106,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Ember RPG", version=VERSION, docs_url=None, redoc_url=None, lifespan=lifespan)
+app.include_router(provider_router)
 app.include_router(advanced_router)
 
 
@@ -144,23 +143,6 @@ async def local_only(request: Request, call_next):
             status_code,
             (time.perf_counter() - started) * 1000,
         )
-
-
-class ProviderInput(BaseModel):
-    id: str | None = None
-    name: str = "Новый API"
-    protocol: str = "openai"
-    base_url: str = "https://api.openai.com/v1"
-    request_path: str = "/chat/completions"
-    models_path: str = "/models"
-    model: str = ""
-    auth_mode: str = "bearer"
-    api_key: str = ""
-    clear_key: bool = False
-    headers: dict[str, Any] = Field(default_factory=dict)
-    params: dict[str, Any] = Field(default_factory=dict)
-    enabled: bool = True
-    stream_usage: bool = True
 
 
 class CharacterInput(BaseModel):
@@ -322,19 +304,6 @@ def valid_mode(mode: str) -> str:
     if mode not in MODES:
         raise HTTPException(400, "Режим должен быть roleplay или dnd.")
     return mode
-
-
-def get_provider(provider_id: str | None) -> dict[str, Any] | None:
-    if not provider_id:
-        return None
-    return one_row("SELECT * FROM providers WHERE id=?", (provider_id,))
-
-
-def get_model_metadata(provider_id: str | None, model_id: str | None) -> dict[str, Any] | None:
-    if not provider_id or not model_id:
-        return None
-    row = one_row("SELECT metadata_json FROM provider_models WHERE provider_id=? AND model_id=?", (provider_id, model_id))
-    return parse_json(row["metadata_json"], {}) if row else None
 
 
 def usage_number(usage: dict[str, Any], key: str) -> int:
@@ -700,90 +669,6 @@ def import_prompt_preset(payload: dict[str, Any]):
 def get_prompts(mode: str = Query("roleplay")):
     mode = valid_mode(mode)
     return [safe_prompt(r) for r in all_rows("SELECT * FROM prompt_blocks WHERE mode=? ORDER BY order_index ASC,rowid ASC", (mode,))]
-
-
-@app.post("/api/providers")
-def save_provider(item: ProviderInput):
-    if item.protocol not in {"openai", "anthropic", "gemini"}:
-        raise HTTPException(400, "Неподдерживаемый протокол")
-    if not item.base_url.startswith(("http://", "https://")):
-        raise HTTPException(400, "Endpoint должен начинаться с http:// или https://")
-    if item.auth_mode not in {"bearer", "x-api-key", "api-key-header", "google-api-key", "none"}:
-        raise HTTPException(400, "Неподдерживаемый способ авторизации")
-    if len(item.name) > 100 or len(item.base_url) > 2000:
-        raise HTTPException(400, "Слишком длинное название или URL")
-    # Keep credential-like custom headers out of browser bootstrap data and plaintext JSON.
-    secret_header_words = ("auth", "key", "token", "secret", "credential", "cookie", "signature")
-    for header_name, header_value in item.headers.items():
-        if any(word in str(header_name).casefold() for word in secret_header_words):
-            if "{{api_key}}" not in str(header_value):
-                raise HTTPException(400, f"Заголовок {header_name} похож на секретный. Сохрани значение в API key и используй {{{{api_key}}}} в заголовке.")
-    now = utc_now()
-    pid = item.id or new_id()
-    existing = get_provider(pid)
-    encrypted = existing["api_key_enc"] if existing else ""
-    if item.clear_key:
-        encrypted = ""
-    elif item.api_key.strip():
-        encrypted = encrypt_secret(item.api_key.strip())
-    with db() as conn:
-        conn.execute(
-            """INSERT INTO providers(id,name,protocol,base_url,request_path,models_path,model,auth_mode,api_key_enc,headers_json,params_json,enabled,stream_usage,created_at,updated_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-               ON CONFLICT(id) DO UPDATE SET name=excluded.name,protocol=excluded.protocol,base_url=excluded.base_url,
-                 request_path=excluded.request_path,models_path=excluded.models_path,model=excluded.model,auth_mode=excluded.auth_mode,
-                 api_key_enc=excluded.api_key_enc,headers_json=excluded.headers_json,params_json=excluded.params_json,
-                 enabled=excluded.enabled,stream_usage=excluded.stream_usage,updated_at=excluded.updated_at""",
-            (pid, item.name.strip() or "API", item.protocol, item.base_url.rstrip("/"),
-             item.request_path or ("/messages" if item.protocol == "anthropic" else ("/models/{model}:generateContent" if item.protocol == "gemini" else "/chat/completions")),
-             item.models_path or "/models", item.model.strip(), item.auth_mode, encrypted,
-             json.dumps(item.headers, ensure_ascii=False), json.dumps(item.params, ensure_ascii=False),
-             int(item.enabled), int(item.stream_usage), existing["created_at"] if existing else now, now),
-        )
-    return safe_provider(get_provider(pid))
-
-
-@app.delete("/api/providers/{provider_id}")
-def delete_provider(provider_id: str):
-    with db() as conn:
-        conn.execute("DELETE FROM providers WHERE id=?", (provider_id,))
-        for mode in MODES:
-            row = conn.execute("SELECT config_json FROM mode_settings WHERE mode=?", (mode,)).fetchone()
-            if row:
-                config = parse_json(row["config_json"], {})
-                changed = False
-                for key in ("provider_id", "memory_provider_id"):
-                    if config.get(key) == provider_id:
-                        config[key] = ""
-                        changed = True
-                if changed:
-                    conn.execute("UPDATE mode_settings SET config_json=?,updated_at=? WHERE mode=?", (json.dumps(config, ensure_ascii=False), utc_now(), mode))
-    return {"ok": True}
-
-
-@app.post("/api/providers/{provider_id}/test")
-async def provider_test(provider_id: str):
-    provider = get_provider(provider_id)
-    if not provider:
-        raise HTTPException(404, "Профиль API не найден")
-    return await test_provider(provider)
-
-
-@app.get("/api/providers/{provider_id}/models")
-async def provider_models(provider_id: str):
-    provider = get_provider(provider_id)
-    if not provider:
-        raise HTTPException(404, "Профиль API не найден")
-    result = await fetch_models(provider)
-    if result.get("ok"):
-        with db() as conn:
-            for model in result.get("models", []):
-                conn.execute(
-                    "INSERT INTO provider_models(provider_id,model_id,metadata_json,fetched_at) VALUES(?,?,?,?) "
-                    "ON CONFLICT(provider_id,model_id) DO UPDATE SET metadata_json=excluded.metadata_json,fetched_at=excluded.fetched_at",
-                    (provider_id, model["id"], json.dumps(model, ensure_ascii=False), utc_now()),
-                )
-    return result
 
 
 @app.post("/api/ai/generate-field")

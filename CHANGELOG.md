@@ -1,3 +1,10 @@
+## 0.8.2 — 2026-12-30
+
+- Extract API profile validation, persistence, secret handling, model metadata, connection testing, and model catalogue routes into `provider_routes.py`.
+- Keep existing `/api/providers` endpoints and response contracts unchanged.
+- Keep provider profile lookup helpers importable from `app.py` for internal compatibility.
+- Bump application and frontend cache-busting versions to 0.8.2.
+
 ## 0.8.1 — 2026-12-30
 
 - Add heartbeat timestamps to generation leases through a versioned SQLite migration.
