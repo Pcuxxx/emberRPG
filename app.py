@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
@@ -117,6 +117,87 @@ app.include_router(provider_router)
 app.include_router(advanced_router)
 
 
+# Only literal loopback hostnames are accepted. Do not resolve arbitrary hostnames:
+# DNS resolution here would reintroduce DNS-rebinding ambiguity.
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _parse_authority(value: str) -> tuple[str, int | None] | None:
+    """Parse a Host authority, including bracketed IPv6, without accepting userinfo or paths."""
+    try:
+        parsed = urlsplit(f"//{value.strip()}")
+        hostname = (parsed.hostname or "").lower()
+        port = parsed.port  # Accessing .port also rejects malformed/out-of-range ports.
+    except ValueError:
+        return None
+    if (
+        not hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None
+    return hostname, port
+
+
+def _is_trusted_local_request(request: Request) -> bool:
+    """Require a loopback Host and, when present, an exact same-origin Origin."""
+    authority = _parse_authority(request.headers.get("host", ""))
+    if authority is None:
+        return False
+
+    hostname, host_port = authority
+    if hostname not in _LOOPBACK_HOSTS:
+        return False
+
+    scheme = request.url.scheme.lower()
+    if scheme != "http":
+        return False
+    default_port = 80
+    effective_host_port = host_port if host_port is not None else default_port
+
+    # The Host authority must describe the actual local listener, not merely
+    # another loopback port that happens to be running an unrelated web page.
+    server = request.scope.get("server")
+    if isinstance(server, (tuple, list)) and len(server) > 1 and server[1] is not None:
+        try:
+            if int(server[1]) != effective_host_port:
+                return False
+        except (TypeError, ValueError):
+            return False
+
+    origin = request.headers.get("origin")
+    if not origin:
+        return True
+
+    try:
+        parsed_origin = urlsplit(origin)
+        origin_host = (parsed_origin.hostname or "").lower()
+        origin_port = parsed_origin.port
+    except ValueError:
+        return False
+
+    if (
+        parsed_origin.scheme.lower() != scheme
+        or not origin_host
+        or parsed_origin.username is not None
+        or parsed_origin.password is not None
+        or parsed_origin.path
+        or parsed_origin.query
+        or parsed_origin.fragment
+    ):
+        return False
+
+    effective_origin_port = origin_port if origin_port is not None else default_port
+    return (
+        origin_host == hostname
+        and origin_host in _LOOPBACK_HOSTS
+        and effective_origin_port == effective_host_port
+    )
+
+
 @app.middleware("http")
 async def local_only(request: Request, call_next):
     # Log route and status only. Query strings and request/response bodies may
@@ -124,19 +205,10 @@ async def local_only(request: Request, call_next):
     started = time.perf_counter()
     status_code = 500
     try:
-        host = request.headers.get("host", "").split(":", 1)[0].strip("[]").lower()
-        if host not in {"127.0.0.1", "localhost", "::1"}:
+        if not _is_trusted_local_request(request):
             response = StreamingResponse(iter([b"Local access only"]), status_code=403)
         else:
-            origin = request.headers.get("origin")
-            if origin:
-                allowed = ("http://127.0.0.1:", "http://localhost:", "http://[::1]:")
-                if not origin.startswith(allowed):
-                    response = StreamingResponse(iter([b"Cross-origin request rejected"]), status_code=403)
-                else:
-                    response = await call_next(request)
-            else:
-                response = await call_next(request)
+            response = await call_next(request)
         status_code = response.status_code
         return response
     except Exception:

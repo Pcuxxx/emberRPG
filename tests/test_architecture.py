@@ -35,6 +35,50 @@ class TemporaryDatabaseCase(unittest.TestCase):
         self.temp.cleanup()
 
 
+class LocalAccessBoundaryTests(TemporaryDatabaseCase):
+    def test_origin_must_match_the_local_host_and_port(self):
+        with TestClient(app, base_url="http://127.0.0.1:8765") as client:
+            trusted = client.get(
+                "/api/health",
+                headers={"Origin": "http://127.0.0.1:8765"},
+            )
+            self.assertEqual(trusted.status_code, 200, trusted.text)
+
+            different_port = client.get(
+                "/api/health",
+                headers={"Origin": "http://127.0.0.1:3000"},
+            )
+            self.assertEqual(different_port.status_code, 403)
+
+            foreign_host = client.get(
+                "/api/health",
+                headers={"Origin": "http://127.0.0.1.attacker.invalid:8765"},
+            )
+            self.assertEqual(foreign_host.status_code, 403)
+
+            malformed_port = client.get(
+                "/api/health",
+                headers={"Origin": "http://localhost:not-a-port"},
+            )
+            self.assertEqual(malformed_port.status_code, 403)
+
+    def test_bracketed_ipv6_loopback_is_accepted(self):
+        with TestClient(app, base_url="http://[::1]:8765") as client:
+            response = client.get(
+                "/api/health",
+                headers={"Origin": "http://[::1]:8765"},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_non_loopback_host_is_rejected(self):
+        with TestClient(app, base_url="http://127.0.0.1:8765") as client:
+            response = client.get(
+                "/api/health",
+                headers={"Host": "ember.attacker.invalid:8765"},
+            )
+        self.assertEqual(response.status_code, 403)
+
+
 class ModeAndMemoryTests(TemporaryDatabaseCase):
     def test_mode_defaults_and_prompt_sets_are_independent(self):
         with database.db() as conn:
