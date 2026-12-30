@@ -35,7 +35,6 @@ def db() -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(DB_PATH, timeout=20)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 20000")
     try:
         yield conn
@@ -263,6 +262,9 @@ def _ensure_column(conn: sqlite3.Connection, table: str, column: str, declaratio
 
 def init_db() -> None:
     with db() as conn:
+        # Journal mode is persistent in SQLite. Set it during initialization,
+        # not on every connection opened by routine API requests.
+        conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS providers (
@@ -474,12 +476,27 @@ def init_db() -> None:
                 END;
                 """
             )
-            conn.execute(
-                "INSERT INTO messages_fts(chat_id,message_id,content) "
-                "SELECT m.chat_id,m.id,m.content FROM messages m "
-                "WHERE m.role IN ('user','assistant') AND m.status='complete' "
-                "AND NOT EXISTS (SELECT 1 FROM messages_fts f WHERE f.message_id=m.id)"
-            )
+            # Backfill once per database. Previously every launch ran a
+            # correlated lookup against the FTS index for every old message.
+            backfill_marker = conn.execute(
+                "SELECT value FROM settings WHERE key='messages_fts_backfill_v1'"
+            ).fetchone()
+            if not backfill_marker:
+                eligible_count = conn.execute(
+                    "SELECT COUNT(*) FROM messages WHERE role IN ('user','assistant') AND status='complete'"
+                ).fetchone()[0]
+                indexed_count = conn.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0]
+                if indexed_count != eligible_count:
+                    conn.execute("DELETE FROM messages_fts")
+                    conn.execute(
+                        "INSERT INTO messages_fts(chat_id,message_id,content) "
+                        "SELECT chat_id,id,content FROM messages "
+                        "WHERE role IN ('user','assistant') AND status='complete'"
+                    )
+                conn.execute(
+                    "INSERT INTO settings(key,value) VALUES('messages_fts_backfill_v1','1') "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+                )
         except sqlite3.OperationalError:
             # Keep the application usable on SQLite builds without the FTS5 extension.
             pass
