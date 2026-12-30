@@ -1572,7 +1572,7 @@ async def restore_backup(file: UploadFile = File(...)):
         if active:
             raise HTTPException(409, "Нельзя восстановить базу, пока выполняется генерация. Останови её и повтори.")
 
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
         pre_restore = DB_PATH.parent / f"EmberRPG-pre-restore-{timestamp}.sqlite3"
         with closing(sqlite3.connect(str(DB_PATH), timeout=20)) as source:
             with closing(sqlite3.connect(str(pre_restore), timeout=20)) as target:
