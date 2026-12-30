@@ -782,6 +782,141 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         self.assertNotIn("secret-value", log_text)
         self.assertNotIn("private_query_should_not_be_logged", log_text)
 
+    def test_second_send_to_busy_scene_returns_conflict_without_adding_a_user_message(self):
+        provider = self.client.post("/api/providers", json={
+            "name": "Busy scene mock", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
+            "model": "busy-model", "auth_mode": "none", "stream_usage": False,
+        }).json()
+        self.client.post("/api/mode-settings/roleplay", json={"values": {
+            "provider_id": provider["id"], "auto_summary": False,
+        }})
+        chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Busy scene"}).json()
+        with database.db() as conn:
+            claim_generation(
+                conn,
+                chat_id=chat["id"],
+                generation_id="already-running",
+                message_id="already-running-message",
+            )
+
+        response = self.client.post(
+            f"/api/chats/{chat['id']}/send",
+            json={"message": "This must not be stored while the scene is busy."},
+        )
+        self.assertEqual(response.status_code, 409)
+        saved = self.client.get(f"/api/chats/{chat['id']}").json()
+        self.assertEqual(saved["messages"], [])
+        release_generation(chat["id"], "already-running")
+
+    def test_provider_429_retries_once_only_before_first_text(self):
+        provider = self.client.post("/api/providers", json={
+            "name": "Retry 429 mock", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
+            "model": "retry-model", "auth_mode": "none", "stream_usage": False,
+        }).json()
+        self.client.post("/api/mode-settings/roleplay", json={"values": {
+            "provider_id": provider["id"], "auto_summary": False,
+        }})
+        chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Retry 429"}).json()
+        attempts = []
+
+        async def rate_limited_once(_provider, _messages, _generation):
+            attempts.append(len(attempts) + 1)
+            if len(attempts) == 1:
+                raise ProviderHTTPError(429, "rate limited", retry_after=0)
+            yield {"type": "delta", "text": "The provider recovered."}
+
+        with patch("app.stream_completion_events", rate_limited_once), patch(
+            "app.asyncio.sleep", new=AsyncMock()
+        ) as sleep:
+            response = self.client.post(
+                f"/api/chats/{chat['id']}/send",
+                json={"message": "Continue after a temporary limit."},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(attempts), 2)
+        sleep.assert_awaited_once()
+        self.assertIn("Провайдер временно недоступен", response.text)
+        self.assertIn("The provider recovered.", response.text)
+        self.assertNotIn("event: error", response.text)
+        with database.db() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM generation_locks").fetchone()[0], 0)
+
+    def test_provider_failure_after_partial_text_is_not_retried(self):
+        provider = self.client.post("/api/providers", json={
+            "name": "Partial failure mock", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
+            "model": "partial-model", "auth_mode": "none", "stream_usage": False,
+        }).json()
+        self.client.post("/api/mode-settings/roleplay", json={"values": {
+            "provider_id": provider["id"], "auto_summary": False,
+        }})
+        chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Partial failure"}).json()
+        attempts = []
+
+        async def partial_then_fail(_provider, _messages, _generation):
+            attempts.append(1)
+            yield {"type": "delta", "text": "Partial but useful text."}
+            raise ProviderHTTPError(503, "service unavailable")
+
+        with patch("app.stream_completion_events", partial_then_fail):
+            response = self.client.post(
+                f"/api/chats/{chat['id']}/send",
+                json={"message": "Generate, then fail."},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(attempts), 1)
+        self.assertIn("Partial but useful text.", response.text)
+        saved = self.client.get(f"/api/chats/{chat['id']}").json()
+        assistant = [item for item in saved["messages"] if item["role"] == "assistant"][-1]
+        self.assertEqual(assistant["status"], "failed")
+        self.assertIn("Partial but useful text.", assistant["content"])
+        with database.db() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM generation_locks").fetchone()[0], 0)
+
+    def test_http_client_is_reused_during_app_lifespan_and_closed_afterwards(self):
+        self.assertIsNotNone(providers._shared_http_client)
+        self.assertFalse(providers._shared_http_client.is_closed)
+        client = providers._shared_http_client
+        providers.set_shared_http_client(None)
+        self.assertIsNone(providers._shared_http_client)
+        providers.set_shared_http_client(client)
+
+    def test_backup_export_streams_sqlite_and_restore_keeps_pre_restore_snapshot(self):
+        first = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Backup target"}).json()
+        backup = self.client.get("/api/advanced/backup")
+        self.assertEqual(backup.status_code, 200)
+        self.assertTrue(backup.content.startswith(b"SQLite format 3\\x00"))
+
+        self.client.post("/api/chats", json={"mode": "roleplay", "title": "Added after backup"})
+        restored = self.client.post(
+            "/api/advanced/restore",
+            files={"file": ("EmberRPG-backup.sqlite3", backup.content, "application/vnd.sqlite3")},
+        )
+        self.assertEqual(restored.status_code, 200, restored.text)
+        titles = [item["title"] for item in self.client.get("/api/bootstrap").json()["chats"]]
+        self.assertEqual(titles, ["Backup target"])
+        self.assertIn("pre_restore", restored.json()["message"])
+        snapshots = list(database.DB_PATH.parent.glob("EmberRPG-pre-restore-*.sqlite3"))
+        self.assertTrue(snapshots)
+        with sqlite3.connect(snapshots[-1]) as snapshot:
+            self.assertEqual(snapshot.execute("SELECT COUNT(*) FROM chats").fetchone()[0], 2)
+
+    def test_restore_is_rejected_while_a_generation_lease_is_active(self):
+        chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Do not replace during generation"}).json()
+        backup = self.client.get("/api/advanced/backup").content
+        with database.db() as conn:
+            claim_generation(
+                conn,
+                chat_id=chat["id"],
+                generation_id="restore-blocker",
+                message_id="restore-blocker-message",
+            )
+        response = self.client.post(
+            "/api/advanced/restore",
+            files={"file": ("backup.sqlite3", backup, "application/vnd.sqlite3")},
+        )
+        self.assertEqual(response.status_code, 409)
+        release_generation(chat["id"], "restore-blocker")
+
     def test_streaming_send_persists_provider_usage(self):
         provider_response = self.client.post("/api/providers", json={
             "name": "Mock stream", "protocol": "openai", "base_url": "http://127.0.0.1:9999/v1",
