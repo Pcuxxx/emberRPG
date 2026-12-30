@@ -404,3 +404,28 @@ html,body { background:#141815; }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after { scroll-behavior:auto!important; animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; }
 }
+
+
+/* Ember 0.9.5 — D&D point-buy assistant */
+.ability-generation-summary {
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid #53634f;
+  border-radius: 8px;
+  background: linear-gradient(145deg, rgba(145,180,154,.055), transparent 58%), #19221b;
+  animation: ability-result-in .22s cubic-bezier(.2,.7,.25,1) both;
+}
+.ability-generation-title { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.ability-generation-title strong { font-size:12px; }
+.ability-generation-summary > p { margin:9px 0 11px; color:#d5ded2; font-size:11px; line-height:1.55; }
+.ability-generation-reasons { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+.ability-generation-reasons > div { display:grid; gap:4px; min-width:0; padding:9px; border:1px solid #303d32; border-radius:6px; background:rgba(9,14,10,.18); }
+.ability-generation-reasons b { color:#e4c39f; font-size:10px; }
+.ability-generation-reasons span { color:#aeb9ad; font-size:10px; line-height:1.45; overflow-wrap:anywhere; }
+.ability-generation-reasons small { color:#839181; font-size:9px; }
+.ability-generation-warning { padding:10px 12px; border:1px solid #66533b; border-radius:6px; color:#dfbd8c; background:rgba(215,180,124,.055); font-size:10px; line-height:1.5; }
+@keyframes ability-result-in { from { opacity:0; transform:translateY(5px); } to { opacity:1; transform:translateY(0); } }
+@media (max-width:560px) {
+  .ability-generation-reasons { grid-template-columns:1fr; }
+  .ability-generation-title { align-items:flex-start; flex-direction:column; }
+}

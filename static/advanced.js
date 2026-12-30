@@ -3,7 +3,7 @@
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-  const state = { view: 'overview', chatId: '', data: null, campaignState: [], sceneState: [], sheet: null, sheetCharacterId: '', npcs: [], encounters: [], lore: [], loreScopeType: '', loreScopeId: '', messages: [], gallery: [], searchResults: [], contextPreview: null };
+  const state = { view: 'overview', chatId: '', data: null, campaignState: [], sceneState: [], sheet: null, sheetCharacterId: '', abilityProposal: null, abilityManualChanged: false, npcs: [], encounters: [], lore: [], loreScopeType: '', loreScopeId: '', messages: [], gallery: [], searchResults: [], contextPreview: null };
   const root = $('#view-root');
 
   async function api(path, options = {}) {
@@ -226,8 +226,29 @@
 
   async function loadCharacterSheet(characterId) {
     state.sheetCharacterId = characterId;
+    state.abilityProposal = null;
+    state.abilityManualChanged = false;
     state.sheet = await api(`/api/advanced/characters/${characterId}/sheet`);
     state.gallery = await api(`/api/advanced/characters/${characterId}/gallery`);
+  }
+
+  const abilityLabels = { str: 'Сила', dex: 'Ловкость', con: 'Телосложение', int: 'Интеллект', wis: 'Мудрость', cha: 'Харизма' };
+  const abilityModifier = (score) => Math.floor((Number(score) - 10) / 2);
+  function abilityGenerationMarkup(generation, saved) {
+    if (!generation) return '';
+    const reasons = Object.keys(abilityLabels).map((key) => {
+      const score = Number(generation.scores[key]);
+      return '<div><b>' + abilityLabels[key] + ' · ' + score + '</b>' +
+        '<span>' + esc(generation.rationale[key] || '') + '</span>' +
+        '<small>Стоимость: ' + Number(generation.point_costs[key] || 0) + '</small></div>';
+    }).join('');
+    return '<div class="ability-generation-summary">' +
+      '<div class="ability-generation-title"><strong>' + (saved ? 'ИИ-распределение сохранено' : 'Предложение ИИ готово') + '</strong>' +
+      '<span class="pill success">27 / 27 очков</span></div>' +
+      '<p>' + esc(generation.summary || 'Распределение прошло проверку Point Buy.') + '</p>' +
+      '<div class="ability-generation-reasons">' + reasons + '</div>' +
+      '<div class="field-help">D&D 5e · Point Buy · модель: ' + esc(generation.model || 'выбранный провайдер') +
+      ' · базовые значения до бонусов предыстории и вида.</div></div>';
   }
 
   async function renderCharacters() {
@@ -254,7 +275,7 @@
           <label class="field">Участник сцены<select id="add-participant-select"><option value="">Выбрать персонажа…</option>${selectOptions(options.filter(c => !participants.some(p => p.character_id === c.id)), '', 'name')}</select></label>
         </div><div class="button-row" style="margin-top:10px"><button class="btn" data-action="add-participant">Добавить в группу</button><span class="field-help">Карточки остаются едиными между сценами, в группе хранятся только ссылки на них.</span></div></div>
         <div class="col-8">${panel('Лист персонажа', 'Основные характеристики и игровые показатели', characterId ? `
-          <div class="sheet-toolbar"><div><span class="pill">${esc(sheet.system || 'Своя система')}</span><span class="pill">Редакция ${state.sheet.revision}</span></div><button class="btn small primary" data-action="save-sheet">Сохранить изменения</button></div>
+          <div class="sheet-toolbar"><div><span class="pill">${esc(sheet.system || 'Своя система')}</span><span class="pill">Редакция ${state.sheet.revision}</span></div><div class="button-row"><button class="btn small" data-action="generate-abilities" ${/d&d|dnd|dungeons & dragons/i.test(String(sheet.system || 'D&D 5e')) ? '' : 'disabled title="Доступно для D&D 5e"'}>ИИ · 27 очков</button><button class="btn small primary" data-action="save-sheet">Сохранить изменения</button></div></div>
           <div class="sheet-fields">
             <label class="field">Игровая система<input id="sheet-system" maxlength="80" value="${esc(sheet.system || 'D&D 5e')}"></label>
             <label class="field">Предыстория<input id="sheet-background" maxlength="200" value="${esc(sheet.background || '')}"></label>
@@ -266,6 +287,8 @@
           </div>
           <div class="sheet-section-title"><div><h3>Характеристики</h3><span>Значение и рассчитанный модификатор</span></div></div>
           <div class="ability-grid">${Object.entries(abilityNames).map(([key,label]) => `<label class="ability-card"><span>${label}</span><input data-ability="${key}" type="number" min="1" max="30" value="${Number(abilities[key] ?? 10)}"><strong>${Number(modifiers[key] ?? Math.floor((Number(abilities[key] ?? 10)-10)/2)) >= 0 ? '+' : ''}${Number(modifiers[key] ?? Math.floor((Number(abilities[key] ?? 10)-10)/2))}</strong></label>`).join('')}</div>
+          <div id="ability-generation-result">${abilityGenerationMarkup(sheet.ability_generation, true)}</div>
+          <p class="field-help">Для D&D 5e ИИ может распределить ровно 27 очков Point Buy. Сервер проверяет бюджет и пределы 8–15; модификаторы рассчитываются отдельно. Это базовые значения до бонусов предыстории и вида.</p>
           <div class="sheet-section-title"><div><h3>Выживание и передвижение</h3><span>Ключевые показатели для сцены и боя</span></div></div>
           <div class="sheet-fields sheet-combat-fields">
             <label class="field">Текущие HP<input id="sheet-hp-current" type="number" min="0" max="100000" value="${Number(hp.current ?? 10)}"></label>
@@ -501,6 +524,26 @@
         await api(`/api/advanced/scenes/${state.chatId}/participants`, { method: 'POST', body: JSON.stringify({ character_id: characterId, role: 'player', active: true, position: 0 }) }); notify('Персонаж добавлен в группу.'); await refreshAll('characters');
       }
       else if (action === 'remove-participant') { await api(`/api/advanced/scenes/${state.chatId}/participants/${id}`, { method: 'DELETE' }); notify('Участник убран из сцены.'); await refreshAll('characters'); }
+      else if (action === 'generate-abilities') {
+        if (!state.sheetCharacterId) throw new Error('Сначала выбери персонажа.');
+        setBusy(button, true, 'Распределяем…');
+        const result = await api(`/api/advanced/characters/${state.sheetCharacterId}/generate-abilities`, {
+          method: 'POST',
+          body: JSON.stringify({ chat_id: state.chatId || null }),
+        });
+        state.abilityProposal = result.generation;
+        state.abilityManualChanged = false;
+        Object.entries(result.generation.scores).forEach(([key, score]) => {
+          const input = root.querySelector('[data-ability="' + key + '"]');
+          if (!input) return;
+          input.value = String(score);
+          const modifier = abilityModifier(score);
+          input.closest('.ability-card').querySelector('strong').textContent = modifier >= 0 ? '+' + modifier : String(modifier);
+        });
+        const resultNode = $('#ability-generation-result');
+        if (resultNode) resultNode.innerHTML = abilityGenerationMarkup(result.generation, false);
+        notify('Характеристики прошли проверку: ровно 27 очков из 27.');
+      }
       else if (action === 'save-sheet') {
         let extra; try { extra = JSON.parse($('#sheet-extra-json').value || '{}'); } catch { throw new Error('Дополнительные поля должны содержать корректный JSON-объект.'); }
         if (!extra || Array.isArray(extra) || typeof extra !== 'object') throw new Error('Дополнительные поля должны быть JSON-объектом.');
@@ -512,6 +555,7 @@
           level: Number($('#sheet-level').value), experience: Number($('#sheet-experience').value),
           proficiency_bonus: Number($('#sheet-proficiency').value),
           abilities: { ...base.abilities, ...Object.fromEntries($$('[data-ability]').map(input => [input.dataset.ability, Number(input.value)])) },
+          ability_generation: state.abilityManualChanged ? null : (state.abilityProposal || base.ability_generation || null),
           hp: { current: Number($('#sheet-hp-current').value), maximum: Number($('#sheet-hp-maximum').value), temporary: Number($('#sheet-hp-temporary').value) },
           armor_class: Number($('#sheet-ac').value), initiative_bonus: Number($('#sheet-initiative').value),
           speed: Number($('#sheet-speed').value), hit_dice: $('#sheet-hit-dice').value
@@ -616,6 +660,24 @@
         const data = new FormData(form); await api('/api/advanced/restore', { method: 'POST', body: data }); notify('База восстановлена. Перезапусти приложение.');
       }
     } catch (error) { notify(error.message, true); }
+  });
+
+  root.addEventListener('input', (event) => {
+    const target = event.target;
+    if (target.matches('[data-ability]')) {
+      const score = Number(target.value);
+      if (Number.isFinite(score)) {
+        const modifier = abilityModifier(score);
+        target.closest('.ability-card').querySelector('strong').textContent = modifier >= 0 ? '+' + modifier : String(modifier);
+      }
+    }
+    const invalidatesReasoning = target.matches('[data-ability], #sheet-system, #sheet-background, #sheet-race, #sheet-class');
+    if (invalidatesReasoning && (state.abilityProposal || (state.sheet && state.sheet.sheet.ability_generation))) {
+      state.abilityProposal = null;
+      state.abilityManualChanged = true;
+      const resultNode = $('#ability-generation-result');
+      if (resultNode) resultNode.innerHTML = '<div class="ability-generation-warning">Характеристики или описание изменены вручную. При сохранении ИИ-обоснование будет удалено, чтобы оно не выдавало изменённый набор за исходную генерацию.</div>';
+    }
   });
 
   root.addEventListener('change', async (event) => {
