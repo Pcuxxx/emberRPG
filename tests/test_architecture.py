@@ -198,11 +198,12 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
             pending_user_message="new pending prompt",
         )
         history_text = [item["content"] for item in messages if item["content"].startswith("history-")]
-        self.assertEqual(len(history_text), 25)
-        self.assertEqual(history_text[0], "history-095")
+        self.assertEqual(len(history_text), 24)
+        self.assertEqual(history_text[0], "history-096")
         self.assertEqual(history_text[-1], "history-119")
         self.assertEqual(messages[-1], {"role": "user", "content": "new pending prompt"})
-        self.assertEqual(metrics["history_scan_limit"], 25)
+        self.assertEqual(metrics["history_scan_limit"], 24)
+        self.assertEqual(len(history_text) + 1, 25)
         self.assertNotIn("history-000", history_text)
 
     def test_memory_summary_fetches_only_rows_after_its_cursor(self):
