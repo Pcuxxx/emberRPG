@@ -40,9 +40,28 @@ def _create_message_lookup_indexes(conn: sqlite3.Connection) -> None:
     )
 
 
+def _add_generation_lease_heartbeat(conn: sqlite3.Connection) -> None:
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(generation_locks)")}
+    if "heartbeat_at" not in columns:
+        conn.execute("ALTER TABLE generation_locks ADD COLUMN heartbeat_at TEXT")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_generation_locks_heartbeat "
+        "ON generation_locks(heartbeat_at)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_generation_locks_message "
+        "ON generation_locks(message_id)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_messages_streaming_recovery "
+        "ON messages(id) WHERE status='streaming'"
+    )
+
+
 MIGRATIONS = (
     (1, "generation_leases", _create_generation_leases),
     (2, "message_lookup_indexes", _create_message_lookup_indexes),
+    (3, "generation_lease_heartbeat", _add_generation_lease_heartbeat),
 )
 
 

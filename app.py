@@ -7,7 +7,7 @@ import httpx
 import re
 import secrets
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -30,15 +30,51 @@ from providers import (
     stream_completion_events,
     test_provider,
 )
-from generation_manager import claim_generation, recover_stale_generations, release_generation
+from generation_manager import (
+    HEARTBEAT_INTERVAL_SECONDS,
+    claim_generation,
+    recover_stale_generations,
+    release_generation,
+    touch_generation,
+)
 from advanced_features import build_advanced_context, init_advanced_db, router as advanced_router
 from security import encrypt_secret
 from google_translate import translate_with_google
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 logger = logging.getLogger("ember")
+# Keep background lease timers isolated from tests or subsystems that patch
+# asyncio.sleep to accelerate provider retry/backoff paths.
+_background_sleep = asyncio.sleep
+
+
+async def _generation_heartbeat(chat_id: str, generation_id: str) -> None:
+    """Renew a generation lease while its streaming response is alive."""
+    while True:
+        await _background_sleep(HEARTBEAT_INTERVAL_SECONDS)
+        try:
+            if not await asyncio.to_thread(touch_generation, chat_id, generation_id):
+                return
+        except Exception as exc:
+            logger.warning(
+                "GENERATION HEARTBEAT FAILED | chat=%s | error-type=%s",
+                chat_id[:8],
+                exc.__class__.__name__,
+            )
+
+
+async def _generation_lease_reaper() -> None:
+    """Periodically recover only streams whose heartbeat has expired."""
+    while True:
+        await _background_sleep(30)
+        try:
+            recovered = await asyncio.to_thread(recover_stale_generations)
+            if recovered:
+                logger.warning("GENERATION LEASE RECOVERY | interrupted=%d", recovered)
+        except Exception as exc:
+            logger.warning("GENERATION LEASE REAPER FAILED | error-type=%s", exc.__class__.__name__)
 
 
 @asynccontextmanager
@@ -56,9 +92,16 @@ async def lifespan(_: FastAPI):
         recovered,
         (time.perf_counter() - started) * 1000,
     )
+    lease_reaper = asyncio.create_task(
+        _generation_lease_reaper(),
+        name="ember-generation-lease-reaper",
+    )
     try:
         yield
     finally:
+        lease_reaper.cancel()
+        with suppress(asyncio.CancelledError):
+            await lease_reaper
         set_shared_http_client(None)
         await http_client.aclose()
         logger.info("SHUTDOWN complete | http_pool=closed")
@@ -1635,6 +1678,10 @@ async def send_message(chat_id: str, item: SendInput):
     )
 
     async def event_stream():
+        heartbeat_task = asyncio.create_task(
+            _generation_heartbeat(chat_id, generation_id),
+            name=f"ember-generation-heartbeat-{generation_id[:8]}",
+        )
         chunks: list[str] = []
         usage: dict[str, Any] = {}
         actual_model = provider["model"]
@@ -1828,6 +1875,9 @@ async def send_message(chat_id: str, item: SendInput):
                 )
             yield f"event: error\ndata: {json.dumps({'message': error_text}, ensure_ascii=False)}\n\n"
         finally:
+            heartbeat_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat_task
             release_generation(chat_id, generation_id)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"})

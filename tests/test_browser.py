@@ -96,6 +96,11 @@ class BrowserSmokeTests(unittest.TestCase):
         page.set_default_timeout(10_000)
         page_errors: list[str] = []
         page.on("pageerror", lambda error: page_errors.append(str(error)))
+        page.on(
+            "console",
+            lambda message: page_errors.append(f"console.error: {message.text}")
+            if message.type == "error" else None,
+        )
         return page, page_errors
 
     def test_main_workspace_loads_without_uncaught_javascript_errors(self):
@@ -120,6 +125,43 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertEqual(response.status, 200)
             page.locator(".tool-directory-card").first.wait_for()
             self.assertEqual(page.locator(".tool-directory-card").count(), 10)
+            self.assertEqual(errors, [])
+        finally:
+            page.close()
+
+    def test_api_profile_can_be_created_and_saved_from_the_real_browser_form(self):
+        page, errors = self.new_page()
+        profile_name = "Playwright API profile"
+        try:
+            page.goto(self.base_url, wait_until="domcontentloaded")
+            page.locator(".chat-page").wait_for()
+            page.locator('[data-page="api"]').click()
+            page.locator("#add-api-profile").click()
+
+            form = page.locator("#api-profile-form")
+            form.locator('input[name="name"]').fill(profile_name)
+            form.locator('input[name="base_url"]').fill("http://127.0.0.1:9999/v1")
+            form.locator('input[name="model"]').fill("browser-test-model")
+            form.locator('select[name="auth_mode"]').select_option("none")
+            form.locator('input[name="stream_usage"]').uncheck()
+            form.locator('textarea[name="headers"]').fill("{}")
+            form.locator('textarea[name="params"]').fill("{}")
+            form.get_by_role("button", name="Сохранить профиль").click()
+
+            page.locator(".toast").filter(has_text="API-профиль сохранён.").wait_for()
+            saved_profiles = page.evaluate(
+                """async () => {
+                    const response = await fetch('/api/bootstrap');
+                    if (!response.ok) throw new Error('Bootstrap returned HTTP ' + response.status);
+                    const data = await response.json();
+                    return data.providers || [];
+                }"""
+            )
+            saved = next((item for item in saved_profiles if item["name"] == profile_name), None)
+            self.assertIsNotNone(saved, "API profile was not persisted by the backend")
+            self.assertEqual(saved["model"], "browser-test-model")
+            self.assertFalse(saved["stream_usage"], "Unchecked stream_usage must be saved as false")
+            self.assertEqual(page.locator("[data-api-profile]").count(), 1)
             self.assertEqual(errors, [])
         finally:
             page.close()

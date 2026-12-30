@@ -12,7 +12,7 @@ import advanced_features
 import database
 import providers
 from context_builder import build_context, memory_snapshot, messages_to_summarize, save_memory
-from generation_manager import claim_generation, recover_stale_generations, release_generation
+from generation_manager import claim_generation, recover_stale_generations, release_generation, touch_generation
 from migrations import backup_before_migrations
 from providers import ProviderHTTPError, _normalize_usage, build_anthropic_payload
 from fastapi.testclient import TestClient
@@ -149,8 +149,12 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
                 "SELECT version FROM schema_migrations ORDER BY version"
             )]
             user_version = conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(versions, [1, 2])
-        self.assertEqual(user_version, 2)
+            message_indexes = {
+                row["name"] for row in conn.execute("PRAGMA index_list(messages)")
+            }
+        self.assertIn("idx_messages_streaming_recovery", message_indexes)
+        self.assertEqual(versions, [1, 2, 3])
+        self.assertEqual(user_version, 3)
 
         database.init_db()
         with database.db() as conn:
@@ -274,6 +278,10 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
             claim_generation(
                 conn, chat_id=chat_id, generation_id="stale-generation", message_id="stale-stream"
             )
+            conn.execute(
+                "UPDATE generation_locks SET heartbeat_at='2000-01-01T00:00:00+00:00' "
+                "WHERE generation_id='stale-generation'"
+            )
         self.assertEqual(recover_stale_generations(), 1)
         with database.db() as conn:
             message = conn.execute("SELECT status,content FROM messages WHERE id='stale-stream'").fetchone()
@@ -281,6 +289,96 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
         self.assertEqual(message["status"], "interrupted")
         self.assertIn("остановки Ember RPG", message["content"])
         self.assertEqual(leases, 0)
+
+    def test_new_generation_reclaims_an_orphaned_stream_without_a_lease(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Orphaned stream", "roleplay", now, now),
+            )
+            conn.execute(
+                "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                ("orphan-stream", chat_id, "assistant", "Partial orphan", "streaming", now),
+            )
+            self.assertTrue(claim_generation(
+                conn, chat_id=chat_id, generation_id="new-generation", message_id="new-stream"
+            ))
+        with database.db() as conn:
+            orphan = conn.execute(
+                "SELECT status,content FROM messages WHERE id='orphan-stream'"
+            ).fetchone()
+            fresh = conn.execute(
+                "SELECT COUNT(*) FROM generation_locks WHERE generation_id='new-generation'"
+            ).fetchone()[0]
+        self.assertEqual(orphan["status"], "interrupted")
+        self.assertEqual(orphan["content"], "Partial orphan")
+        self.assertEqual(fresh, 1)
+        release_generation(chat_id, "new-generation")
+
+    def test_new_generation_reclaims_an_expired_scene_lease(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Expired lease", "roleplay", now, now),
+            )
+            conn.execute(
+                "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                ("expired-stream", chat_id, "assistant", "", "streaming", now),
+            )
+            self.assertTrue(claim_generation(
+                conn, chat_id=chat_id, generation_id="expired-generation", message_id="expired-stream"
+            ))
+            conn.execute(
+                "UPDATE generation_locks SET heartbeat_at='2000-01-01T00:00:00+00:00' "
+                "WHERE generation_id='expired-generation'"
+            )
+            self.assertTrue(claim_generation(
+                conn, chat_id=chat_id, generation_id="fresh-generation", message_id="fresh-stream"
+            ))
+        with database.db() as conn:
+            old = conn.execute(
+                "SELECT status,content FROM messages WHERE id='expired-stream'"
+            ).fetchone()
+            leases = conn.execute(
+                "SELECT generation_id FROM generation_locks WHERE chat_id=?", (chat_id,)
+            ).fetchall()
+        self.assertEqual(old["status"], "interrupted")
+        self.assertIn("срок блокировки истёк", old["content"])
+        self.assertEqual([row["generation_id"] for row in leases], ["fresh-generation"])
+        release_generation(chat_id, "fresh-generation")
+
+    def test_recovery_preserves_a_fresh_generation_lease(self):
+        now = database.utc_now()
+        chat_id = database.new_id()
+        with database.db() as conn:
+            conn.execute(
+                "INSERT INTO chats(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (chat_id, "Live generation", "roleplay", now, now),
+            )
+            conn.execute(
+                "INSERT INTO messages(id,chat_id,role,content,status,created_at) VALUES(?,?,?,?,?,?)",
+                ("live-stream", chat_id, "assistant", "Still generating", "streaming", now),
+            )
+            self.assertTrue(claim_generation(
+                conn, chat_id=chat_id, generation_id="live-generation", message_id="live-stream"
+            ))
+
+        self.assertTrue(touch_generation(chat_id, "live-generation"))
+        self.assertEqual(recover_stale_generations(), 0)
+        with database.db() as conn:
+            message = conn.execute(
+                "SELECT status FROM messages WHERE id='live-stream'"
+            ).fetchone()
+            leases = conn.execute(
+                "SELECT COUNT(*) FROM generation_locks WHERE generation_id='live-generation'"
+            ).fetchone()[0]
+        self.assertEqual(message["status"], "streaming")
+        self.assertEqual(leases, 1)
+        release_generation(chat_id, "live-generation")
 
     def test_pre_migration_backup_preserves_existing_database(self):
         temp = tempfile.TemporaryDirectory()
@@ -454,15 +552,15 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.8.0")
+        self.assertEqual(response.json()["version"], "0.8.1")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("RPG workspace", response.text)
-        self.assertIn("v0.8.0", response.text)
-        self.assertIn("/static/icon.svg?v=0.8.0", response.text)
-        self.assertIn("/static/styles.css?v=0.8.0", response.text)
+        self.assertIn("v0.8.1", response.text)
+        self.assertIn("/static/icon.svg?v=0.8.1", response.text)
+        self.assertIn("/static/styles.css?v=0.8.1", response.text)
 
     def test_chat_transcript_is_paginated_without_losing_older_messages(self):
         chat = self.client.post("/api/chats", json={"mode": "roleplay", "title": "Long transcript"}).json()
