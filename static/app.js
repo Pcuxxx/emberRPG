@@ -18,6 +18,7 @@
     apiEditId: null,
     apiDraft: null,
     sending: false,
+    activeSend: null,
     inspectorVisible: true,
   };
 
@@ -245,6 +246,7 @@
           <div><h1>${esc(chat?.title || (state.currentMode === 'dnd' ? 'Новая D&D сессия' : 'Новая сцена'))}</h1><p>${esc([character?.subtitle || character?.name, campaign?.name].filter(Boolean).join(' · ') || (state.currentMode === 'dnd' ? 'Dungeon Master · игровая сессия' : 'Свободная ролевая сцена'))}</p></div>
           <div class="chat-heading-actions">
             <button class="subtle-button" id="chat-context-button" aria-expanded="${state.inspectorVisible}">${state.inspectorVisible ? 'Скрыть контекст' : 'Показать контекст'}</button>
+            <button class="subtle-button" id="chat-export-button" title="Скачать всю переписку в Markdown" aria-label="Экспорт сцены в Markdown">Экспорт .md</button>
             <button class="danger-quiet-button" id="chat-delete-button" title="Удалить эту сцену" aria-label="Удалить эту сцену"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 6h11M8 6V4.5h4V6m2.5 0-.7 10H6.2L5.5 6m3 2.5v5m3-5v5"/></svg></button>
           </div>
         </div>
@@ -262,7 +264,8 @@
               <button type="button" class="tool-button" id="roll-button">⚄ Бросок кубика</button>
               <button type="button" class="tool-button" id="prompt-preview-button">Промты активны: ${state.data.prompts.filter((p) => p.enabled).length}</button>
               <span class="composer-hint">${provider ? esc(provider.name) + (provider.model ? ` / ${esc(provider.model)}` : '') : 'API не выбран'}</span>
-              <button class="send-button" type="submit" id="send-button" aria-label="Отправить" ${state.sending ? 'disabled' : ''}>↑</button>
+              <button type="button" class="stop-button" id="stop-generation" ${state.sending ? '' : 'hidden'}>Остановить</button>
+              <button class="send-button" type="submit" id="send-button" aria-label="Отправить" ${state.sending ? 'hidden' : ''}>↑</button>
             </div>
           </form>
         </div>
@@ -287,13 +290,15 @@
     const isUser = message.role === 'user';
     const name = isUser ? (state.data.settings.user_name || 'Вы') : (message.model === 'Dice roller' ? 'Бросок кубика' : (currentCharacter()?.name || 'Рассказчик'));
     const avatar = isUser ? (state.data.settings.user_name || 'И').slice(0, 1).toUpperCase() : (currentCharacter()?.name || 'Э').slice(0, 1).toUpperCase();
+    const isFailed = message.status === 'failed';
+    const isInterrupted = message.status === 'interrupted';
     const content = message.content || (message.status === 'streaming' ? '<span class="typing-caret"></span>' : '');
     return `<article class="message ${isUser ? 'user' : 'assistant'}" data-message-id="${esc(message.id)}">
       <div class="message-avatar">${esc(avatar)}</div>
-      <div class="message-body"><div class="message-meta"><strong>${esc(name)}</strong><span>${isUser ? 'Игрок' : (message.status === 'failed' ? 'Ошибка' : 'Сцена')}</span>${!isUser && message.original_content ? `<button class="message-original-toggle" data-original-toggle="${esc(message.id)}">Показать оригинал</button>` : ''}<button class="message-copy" data-copy-id="${esc(message.id)}">Копировать</button></div>
+      <div class="message-body"><div class="message-meta"><strong>${esc(name)}</strong><span>${isUser ? 'Игрок' : (isInterrupted ? 'Прервано' : (isFailed ? 'Ошибка' : 'Сцена'))}</span>${!isUser && message.original_content ? `<button class="message-original-toggle" data-original-toggle="${esc(message.id)}">Показать оригинал</button>` : ''}<button class="message-copy" data-copy-id="${esc(message.id)}">Копировать</button></div>
       <div class="message-text">${message.status === 'streaming' && !message.content ? '<span class="typing-caret"></span>' : markdown(content)}</div>
       ${message.role === 'assistant' && (message.total_tokens || message.estimated_input_tokens) ? `<div class="message-usage">${message.total_tokens ? `${Number(message.input_tokens || 0).toLocaleString('ru-RU')} in · ${Number(message.output_tokens || 0).toLocaleString('ru-RU')} out · ${Number(message.total_tokens).toLocaleString('ru-RU')} tokens · API` : `≈${Number(message.estimated_input_tokens || 0).toLocaleString('ru-RU')} in · ≈${Number(message.estimated_output_tokens || 0).toLocaleString('ru-RU')} out · оценка`}</div>` : ''}
-      ${message.status === 'failed' ? '<div class="message-status">Генерация не завершилась. Проверь API-профиль и попробуй снова.</div>' : ''}</div>
+      ${isFailed ? '<div class="message-status">Генерация завершилась с ошибкой. Полученный до ошибки текст сохранён.</div>' : (isInterrupted ? '<div class="message-status">Генерация остановлена. Полученная часть ответа сохранена.</div>' : '')}</div>
     </article>`;
   }
 
@@ -349,6 +354,16 @@
       event.currentTarget.textContent = state.inspectorVisible ? 'Скрыть контекст' : 'Показать контекст';
       event.currentTarget.setAttribute('aria-expanded', String(state.inspectorVisible));
     });
+    $('#chat-export-button')?.addEventListener('click', () => {
+      if (!state.chatId) return;
+      const link = document.createElement('a');
+      link.href = '/api/chats/' + encodeURIComponent(state.chatId) + '/export';
+      link.download = '';
+      document.body.append(link);
+      link.click();
+      link.remove();
+    });
+    $('#stop-generation')?.addEventListener('click', () => stopCurrentGeneration());
     $('#chat-delete-button')?.addEventListener('click', async () => {
       if (await confirmInApp('Удалить сцену', 'Сцена и вся её переписка будут удалены без возможности восстановления.', { confirmLabel: 'Удалить сцену' })) {
         deleteCurrentChat().catch((error) => toast(error.message, 'error'));
@@ -364,6 +379,23 @@
     }));
   }
 
+
+  function stopCurrentGeneration(options = {}) {
+    const active = state.activeSend;
+    if (!active) return;
+    active.silentStop = !!options.silent;
+    if (active.message) {
+      active.message.status = 'interrupted';
+      if (!active.message.content) active.message.content = 'Генерация остановлена пользователем.';
+    }
+    state.activeSend = null;
+    state.sending = false;
+    active.controller.abort();
+    if (!active.silentStop && state.chatId === active.chatId && state.page === 'chat') {
+      renderPage();
+    }
+  }
+
   async function sendCurrentMessage() {
     if (state.sending || !state.chatId) return;
     const input = $('#message-input');
@@ -374,33 +406,50 @@
       setPage('api');
       return;
     }
+
     const requestChatId = state.chatId;
     const requestProviderId = state.providerId;
+    const controller = new AbortController();
+    const assistantMessage = {
+      id: 'pending-' + Date.now(),
+      role: 'assistant',
+      content: '',
+      status: 'streaming',
+      model: '',
+    };
+    const active = { controller, chatId: requestChatId, message: assistantMessage, silentStop: false };
+    state.activeSend = active;
     state.sending = true;
-    const userMessage = { id: `local-${Date.now()}`, role: 'user', content: text, status: 'complete' };
-    const assistantMessage = { id: `pending-${Date.now()}`, role: 'assistant', content: '', status: 'streaming', model: '' };
-    state.messages.push(userMessage, assistantMessage);
+    state.messages.push(
+      { id: 'local-' + Date.now(), role: 'user', content: text, status: 'complete' },
+      assistantMessage,
+    );
     input.value = '';
     input.style.height = 'auto';
     renderChatPage();
-    $('#send-button').disabled = true;
+
     try {
-      const response = await fetch(`/api/chats/${encodeURIComponent(requestChatId)}/send`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const response = await fetch('/api/chats/' + encodeURIComponent(requestChatId) + '/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: text, provider_id: requestProviderId || null }),
+        signal: controller.signal,
       });
       if (!response.ok) {
-        let error = `HTTP ${response.status}`;
-        try { const body = await response.json(); error = body.detail || error; } catch {}
+        let error = 'HTTP ' + response.status;
+        try {
+          const body = await response.json();
+          error = body.detail || error;
+        } catch {}
         throw new Error(error);
       }
       if (!response.body) throw new Error('Потоковый ответ не поддерживается браузером.');
+
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
       let generated = '';
       let streamError = '';
-      let latestUsage = null;
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -417,9 +466,6 @@
             generated += payload.text || '';
             assistantMessage.content = generated;
             updateLastAssistant(assistantMessage);
-          } else if (eventLine.includes('usage')) {
-            latestUsage = payload;
-            assistantMessage.usage = payload;
           } else if (eventLine.includes('meta')) {
             assistantMessage.model = payload.model || assistantMessage.model;
           } else if (eventLine.includes('translation_start')) {
@@ -439,20 +485,51 @@
         }
       }
       if (streamError) throw new Error(streamError);
+      if (state.activeSend === active) {
+        state.activeSend = null;
+        state.sending = false;
+      }
       if (state.chatId === requestChatId) {
         await loadChat(requestChatId, false);
         await loadBootstrap(false);
-        if (state.chatId === requestChatId) renderPage();
+        if (state.chatId === requestChatId && state.page === 'chat') renderPage();
       }
     } catch (error) {
-      const local = state.messages.find((item) => item.id === assistantMessage.id);
-      if (local) { local.status = 'failed'; local.content = `Ошибка генерации: ${error.message}`; }
-      renderPage();
-      toast(error.message, 'error');
+      const aborted = error?.name === 'AbortError' || controller.signal.aborted;
+      const local = state.chatId === requestChatId
+        ? state.messages.find((item) => item.id === assistantMessage.id)
+        : null;
+      if (aborted) {
+        if (local) {
+          local.status = 'interrupted';
+          if (!local.content) local.content = 'Генерация остановлена пользователем.';
+        }
+        if (state.activeSend === active) {
+          state.activeSend = null;
+          state.sending = false;
+        }
+        if (state.chatId === requestChatId && state.page === 'chat') renderPage();
+        if (!active.silentStop && state.chatId === requestChatId) {
+          toast('Генерация остановлена. Полученный текст сохранён.');
+        }
+      } else {
+        if (local) {
+          local.status = 'failed';
+          local.content = (local.content ? local.content + '\n\n' : '') + 'Ошибка генерации: ' + error.message;
+        }
+        if (state.activeSend === active) {
+          state.activeSend = null;
+          state.sending = false;
+        }
+        if (state.chatId === requestChatId && state.page === 'chat') renderPage();
+        toast(error.message, 'error');
+      }
     } finally {
-      state.sending = false;
-      const button = $('#send-button');
-      if (button) button.disabled = false;
+      if (state.activeSend === active) {
+        state.activeSend = null;
+        state.sending = false;
+        if (state.chatId === requestChatId && state.page === 'chat') renderPage();
+      }
     }
   }
 
@@ -468,6 +545,9 @@
 
   async function loadChat(chatId, shouldRender = true) {
     if (!chatId) return;
+    if (state.activeSend && state.activeSend.chatId !== chatId) {
+      stopCurrentGeneration({ silent: true });
+    }
     const requestId = ++state.chatLoadRequest;
     const result = await api(`/api/chats/${encodeURIComponent(chatId)}`);
     if (requestId !== state.chatLoadRequest) return;
@@ -1179,6 +1259,7 @@
   async function switchMode(mode) {
     setModeMenu(false);
     if (!['roleplay', 'dnd'].includes(mode) || mode === state.currentMode) return;
+    stopCurrentGeneration({ silent: true });
     const requestId = ++state.modeSwitchRequest;
     state.currentMode = mode;
     state.data.prompts = state.data.prompts_by_mode?.[mode] || [];
