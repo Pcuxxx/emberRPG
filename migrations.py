@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import logging
 import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
 
-from database import utc_now
+logger = logging.getLogger("ember.migrations")
 
 
-Migration = tuple[int, str, callable]
+Migration = tuple[int, str, Callable[[sqlite3.Connection], None]]
 
 
 def _create_generation_leases(conn: sqlite3.Connection) -> None:
@@ -37,6 +42,47 @@ MIGRATIONS = (
     (1, "generation_leases", _create_generation_leases),
     (2, "message_lookup_indexes", _create_message_lookup_indexes),
 )
+
+
+def backup_before_migrations(db_path: Path) -> Path | None:
+    """Create a durable snapshot before applying pending schema migrations."""
+    if not db_path.is_file() or db_path.stat().st_size == 0:
+        return None
+    try:
+        with closing(sqlite3.connect(str(db_path), timeout=20)) as source:
+            tables = {
+                row[0]
+                for row in source.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            if "chats" not in tables or source.execute("SELECT COUNT(*) FROM chats").fetchone()[0] == 0:
+                return None
+            if "schema_migrations" in tables:
+                current = source.execute(
+                    "SELECT COALESCE(MAX(version),0) FROM schema_migrations"
+                ).fetchone()[0]
+            else:
+                current = 0
+            latest = max((item[0] for item in MIGRATIONS), default=0)
+            if int(current or 0) >= latest:
+                return None
+
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+            backup_path = db_path.parent / f"EmberRPG-pre-migration-{stamp}.sqlite3"
+            with closing(sqlite3.connect(str(backup_path), timeout=20)) as target:
+                source.backup(target)
+                result = target.execute("PRAGMA integrity_check").fetchone()[0]
+                if result != "ok":
+                    raise sqlite3.DatabaseError("pre-migration backup failed integrity_check")
+        backups = sorted(db_path.parent.glob("EmberRPG-pre-migration-*.sqlite3"))
+        for old_backup in backups[:-3]:
+            old_backup.unlink(missing_ok=True)
+        logger.info("MIGRATION BACKUP CREATED | file=%s | bytes=%d", backup_path.name, backup_path.stat().st_size)
+        return backup_path
+    except sqlite3.Error as exc:
+        logger.error("MIGRATION BACKUP FAILED | error-type=%s", exc.__class__.__name__)
+        raise RuntimeError("Не удалось создать резервную копию перед миграцией базы данных.") from exc
 
 
 def run_migrations(conn: sqlite3.Connection) -> int:
