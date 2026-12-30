@@ -37,7 +37,7 @@ from google_translate import translate_with_google
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.7.6"
+VERSION = "0.8.0"
 logger = logging.getLogger("ember")
 
 
