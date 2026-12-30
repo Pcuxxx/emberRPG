@@ -1,3 +1,13 @@
+## 0.7.2 — 2026-12-30
+
+### Fixed
+- Fix API profile saving: read the streaming-usage checkbox from the HTML form element instead of calling `querySelector` on a `FormData` object.
+- Disable the submit button while saving and ignore duplicate submissions, preventing repeated failure notifications from rapid clicks.
+- Restore the submit button when validation or the API request fails.
+
+### Validation
+- Add a regression test for the API profile save handler and duplicate-submit guard.
+
 ## 0.7.1 — 2026-12-30
 
 ### Fixed
