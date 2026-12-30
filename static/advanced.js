@@ -60,11 +60,50 @@
       await loadOverview();
     }
     if (!state.chatId && state.view !== 'backup') {
-      root.innerHTML = `${pageHeader('Начало работы', 'Пока нет игровых сцен', 'Создай сцену в основном интерфейсе Ember. После этого здесь появятся листы, встречи, память мира и инструменты ведущего.')}${empty('Рабочее пространство пусто', 'Перейди в Ember и создай первую сцену.')}`;
+      root.innerHTML = `${pageHeader('Начало работы', 'Пока нет игровых сцен', 'Здесь собраны все инструменты игрового раздела. Большинству из них нужна хотя бы одна сцена; резервные копии доступны и без неё.')}${renderToolDirectory()}${empty('Рабочее пространство пусто', 'Перейди в Ember и создай первую сцену. После этого станут доступны листы, NPC, столкновения и остальные инструменты.')}`;
       return;
     }
     const views = { overview: renderOverview, state: renderState, characters: renderCharacters, npcs: renderNPCs, encounter: renderEncounter, proposals: renderProposals, history: renderHistory, context: renderContext, knowledge: renderKnowledge, lore: renderLore, backup: renderBackup };
     await views[state.view]();
+  }
+
+  function renderToolDirectory() {
+    const tools = [
+      { id: 'state', icon: '◈', group: 'КАМПАНИЯ', title: 'Состояние мира', description: 'Три слоя данных: кампания, персонаж и текущая сцена.' },
+      { id: 'characters', icon: '♙', group: 'КАМПАНИЯ', title: 'Листы и группа', description: 'Характеристики, HP, КБ, ресурсы, экипировка и галерея.' },
+      { id: 'npcs', icon: '♟', group: 'МИР', title: 'NPC и отношения', description: 'Мотивы, цели, секреты, память, знания и связи персонажей.' },
+      { id: 'lore', icon: '✳', group: 'МИР', title: 'Лорбук', description: 'Правила, факты мира и записи с условиями активации.' },
+      { id: 'knowledge', icon: '▤', group: 'МИР', title: 'База знаний', description: 'Импорт документов и локальный поиск по материалам кампании.' },
+      { id: 'encounter', icon: '⚔', group: 'ЗА СТОЛОМ', title: 'Столкновения', description: 'Инициатива, раунды, HP, КБ, состояния и эффекты.' },
+      { id: 'proposals', icon: '⇄', group: 'ЗА СТОЛОМ', title: 'Изменения от ИИ', description: 'Проверяй предложения модели и принимай или отклоняй их вручную.' },
+      { id: 'history', icon: '⌁', group: 'ЗА СТОЛОМ', title: 'Ветки истории', description: 'Снимки, ответвления, восстановление и повторная генерация.' },
+      { id: 'context', icon: '⌗', group: 'ИНСТРУМЕНТЫ', title: 'Инспектор контекста', description: 'Просмотр данных и фрагментов истории, подготовленных для запроса.' },
+      { id: 'backup', icon: '⤓', group: 'ИНСТРУМЕНТЫ', title: 'Резервные копии', description: 'Создание и восстановление резервной копии локальной базы SQLite.' },
+    ];
+    return `
+      <section class="tool-directory" aria-labelledby="tool-directory-title">
+        <div class="tool-directory-head">
+          <div>
+            <div class="tool-directory-eyebrow">КАТАЛОГ ВОЗМОЖНОСТЕЙ</div>
+            <h2 id="tool-directory-title">Все инструменты раздела</h2>
+            <p>Не просто одна кнопка: здесь собраны 10 отдельных инструментов для ведения кампании и работы с игровым состоянием.</p>
+          </div>
+          <span class="tool-directory-count">10 инструментов</span>
+        </div>
+        <div class="tool-directory-grid">
+          ${tools.map(tool => `
+            <button type="button" class="tool-directory-card" data-go="${tool.id}" ${!state.chatId && tool.id !== 'backup' ? 'disabled title="Сначала создай игровую сцену"' : ''} aria-label="Открыть: ${tool.title}">
+              <span class="tool-directory-icon" aria-hidden="true">${tool.icon}</span>
+              <span class="tool-directory-copy">
+                <small>${tool.group}</small>
+                <strong>${tool.title}</strong>
+                <span>${!state.chatId && tool.id !== 'backup' ? 'Сначала создай игровую сцену, чтобы использовать этот инструмент.' : tool.description}</span>
+              </span>
+              <span class="tool-directory-arrow" aria-hidden="true">↗</span>
+            </button>
+          `).join('')}
+        </div>
+      </section>`;
   }
 
   function renderOverview() {
@@ -74,6 +113,7 @@
     const participantCount = (data.participants || []).length;
     const currentEncounter = data.encounter;
     root.innerHTML = `${pageHeader('CAMPAIGN CONTROL', 'Обзор кампании', 'Состояние мира, группа, NPC и игровые инструменты собраны в одном месте. Записанные данные передаются модели как контекст, а изменения от ИИ требуют подтверждения.')}
+      ${renderToolDirectory()}
       <div class="grid">
         <div class="col-12"><div class="stat-grid">
           <div class="stat-box"><strong>${participantCount}</strong><span>Персонажей в группе</span></div>

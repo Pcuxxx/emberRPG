@@ -177,3 +177,111 @@ tr:last-child td { border-bottom: 0; }
   .ability-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
   .sheet-toolbar { align-items:flex-start; flex-direction:column; }
 }
+
+/* Discoverable directory for the ten tools in the campaign workspace. */
+.tool-directory {
+  margin: 0 0 20px;
+  padding: 17px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: linear-gradient(145deg, rgba(194,141,96,.045), transparent 42%), var(--panel);
+}
+.tool-directory-head {
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:18px;
+  margin-bottom:13px;
+}
+.tool-directory-eyebrow {
+  margin-bottom:5px;
+  color:var(--quiet);
+  font-size:9px;
+  font-weight:650;
+  letter-spacing:.12em;
+}
+.tool-directory-head h2 { font-size:16px; }
+.tool-directory-head p {
+  max-width:650px;
+  margin:5px 0 0;
+  color:var(--muted);
+  font-size:11px;
+  line-height:1.45;
+}
+.tool-directory-count {
+  flex:0 0 auto;
+  padding:5px 8px;
+  border:1px solid #554735;
+  border-radius:4px;
+  color:#d5b08b;
+  background:#27231d;
+  font-size:10px;
+  white-space:nowrap;
+}
+.tool-directory-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));
+  gap:8px;
+}
+.tool-directory-card {
+  position:relative;
+  display:grid;
+  grid-template-columns:30px minmax(0,1fr) 13px;
+  align-items:start;
+  gap:10px;
+  width:100%;
+  min-height:86px;
+  padding:11px;
+  border:1px solid var(--line-soft);
+  border-radius:5px;
+  color:var(--text);
+  background:#19201b;
+  text-align:left;
+  cursor:pointer;
+  transition:border-color .14s,background .14s,transform .14s;
+}
+.tool-directory-card:hover:not(:disabled) {
+  border-color:#64745e;
+  background:#202a21;
+  transform:translateY(-1px);
+}
+.tool-directory-card:disabled { opacity:.62; cursor:not-allowed; }
+.tool-directory-card:disabled .tool-directory-arrow { opacity:.25; }
+.tool-directory-card:focus-visible { outline:2px solid rgba(194,141,96,.75); outline-offset:2px; }
+.tool-directory-icon {
+  display:grid;
+  place-items:center;
+  width:29px;
+  height:29px;
+  border:1px solid #435143;
+  border-radius:5px;
+  color:#d5ad82;
+  background:#222c23;
+  font-size:14px;
+}
+.tool-directory-copy { display:grid; min-width:0; gap:4px; }
+.tool-directory-copy small {
+  color:var(--quiet);
+  font-size:8px;
+  font-weight:700;
+  letter-spacing:.1em;
+}
+.tool-directory-copy strong { font-size:11px; font-weight:650; }
+.tool-directory-copy > span {
+  color:var(--muted);
+  font-size:10px;
+  line-height:1.4;
+}
+.tool-directory-arrow {
+  align-self:center;
+  color:#8d9b8b;
+  font-size:12px;
+  transition:color .14s,transform .14s;
+}
+.tool-directory-card:hover .tool-directory-arrow { color:#e4bd91; transform:translate(1px,-1px); }
+@media (max-width:680px) {
+  .tool-directory { padding:13px; }
+  .tool-directory-head { flex-direction:column; gap:9px; }
+  .tool-directory-count { align-self:flex-start; }
+  .tool-directory-grid { grid-template-columns:1fr; }
+}

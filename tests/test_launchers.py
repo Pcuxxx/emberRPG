@@ -42,6 +42,27 @@ class LauncherTests(unittest.TestCase):
         )
         self.assertEqual(bad, [])
 
+    def test_game_systems_entry_previews_its_tool_count_and_scope(self):
+        html = (ROOT / "static/index.html").read_text(encoding="utf-8")
+        self.assertIn('class="nav-item nav-item--feature"', html)
+        self.assertIn('aria-label="Игровые системы, 10 инструментов"', html)
+        self.assertIn("Листы · NPC · бои · лор", html)
+        self.assertIn('<span class="nav-feature-count">10</span>', html)
+
+    def test_advanced_overview_exposes_all_ten_tool_destinations(self):
+        source = (ROOT / "static/advanced.js").read_text(encoding="utf-8")
+        for destination in ("state", "characters", "npcs", "lore", "knowledge", "encounter", "proposals", "history", "context", "backup"):
+            self.assertIn(f"id: '{destination}'", source)
+        self.assertIn("Все инструменты раздела", source)
+        self.assertIn("10 инструментов", source)
+
+    def test_game_systems_tool_directory_keeps_backup_available_without_a_scene(self):
+        source = (ROOT / "static/advanced.js").read_text(encoding="utf-8")
+        self.assertIn("!state.chatId && tool.id !== 'backup'", source)
+        self.assertIn("${renderToolDirectory()}", source)
+        self.assertIn("Резервные копии", source)
+        self.assertIn("Сначала создай игровую сцену", source)
+
     def test_api_profile_save_uses_html_form_for_checkbox_and_blocks_duplicate_submit(self):
         source = (ROOT / "static/app.js").read_text(encoding="utf-8")
         handler = source.split("async function saveApiProfile(event) {", 1)[1].split(
@@ -123,14 +144,14 @@ class LauncherTests(unittest.TestCase):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
         stylesheets = [line for line in html.splitlines() if 'rel="stylesheet"' in line]
         self.assertEqual(len(stylesheets), 1)
-        self.assertIn("styles.css?v=0.7.2", stylesheets[0])
+        self.assertIn("styles.css?v=0.7.3", stylesheets[0])
         self.assertNotIn("theme-022.css", html)
         self.assertNotIn("ember-polish.css", html)
 
     def test_current_brand_asset_is_the_svg_monogram(self):
         html = (ROOT / "static/index.html").read_text(encoding="utf-8")
-        self.assertIn('href="/static/icon.svg?v=0.7.2"', html)
-        self.assertIn('src="/static/icon.svg?v=0.7.2"', html)
+        self.assertIn('href="/static/icon.svg?v=0.7.3"', html)
+        self.assertIn('src="/static/icon.svg?v=0.7.3"', html)
 
 
 if __name__ == "__main__":
