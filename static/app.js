@@ -157,9 +157,12 @@
     let finishRequested = false;
     let resolveFinish = null;
 
-    const schedule = (delay = 20) => {
+    const schedule = (delay = 20, resetClock = false) => {
       if (timer !== null || cancelled) return;
-      timer = setTimeout(tick, delay);
+      timer = setTimeout(() => {
+        if (resetClock) lastTick = performance.now();
+        tick();
+      }, delay);
     };
 
     const tick = () => {
@@ -180,7 +183,12 @@
       if (pending.length) {
         const last = message.revealedContent.slice(-1);
         const pause = '.!?…'.includes(last) ? 92 : ',;:'.includes(last) ? 48 : last === '\n' ? 32 : 20;
-        schedule(pause);
+        if (pause > 20) {
+          budget = 0;
+          schedule(pause, true);
+        } else {
+          schedule(pause);
+        }
       } else if (finishRequested) {
         message.revealedContent = message.content || message.revealedContent || '';
         updateLastAssistant(message);
