@@ -4,7 +4,7 @@
 
 **[Скачать Ember RPG](https://github.com/Pcuxxx/emberRPG/releases/latest)** · **[Все релизы](https://github.com/Pcuxxx/emberRPG/releases)** · [Документация](#документация)
 
-Версия 0.7.6 дополнительно исправляет состояние кнопки остановки после завершения ответа от провайдера и сброс анимации при переводе. Включает диагностику, плавное появление текста, SVG-аватары и повтор пустого ответа из v0.7.5.
+Версия 0.8.0 укрепляет техническую основу: пул HTTP-соединений, ограниченные выборки SQLite, миграции с автоматическими снимками, блокировки генераций, потоковые резервные копии, повтор временных ошибок API, браузерные тесты и анализ качества кода.
 
 ---
 
@@ -179,7 +179,9 @@ emberRPG/
 ├── providers.py           # Подключение AI API и потоковые ответы
 ├── context_builder.py     # Сборка контекста, памяти и лорбука
 ├── advanced_features.py   # Игровые системы, история, документы и предложения ИИ
-├── database.py            # SQLite и миграции
+├── database.py            # SQLite и базовая схема
+├── migrations.py          # Версионируемые миграции и pre-migration backup
+├── generation_manager.py  # Блокировки генераций и восстановление после сбоя
 ├── security.py            # Шифрование секретов
 ├── run.py                 # Запуск приложения
 ├── static/                # Интерфейс: HTML, CSS и JavaScript
@@ -214,14 +216,20 @@ AI State Assistant не меняет сохранения самостоятел
 
 ## Разработка
 
-Для запуска тестов установи dev-зависимости и выполни команды:
+Для полного набора проверок установи dev-зависимости и Chromium:
 
 ```bash
 python -m pip install -r requirements-dev.txt
-python -m unittest discover -s tests -v
-node --check static/app.js
+python -m playwright install chromium
+ruff check .
+pyright
 python -m compileall -q .
+node --check static/app.js
+node --check static/advanced.js
+python -m unittest discover -s tests -v
 ```
+
+Браузерные тесты запускают изолированный экземпляр Ember с отдельной временной базой и проверяют Chromium на широком, среднем и мобильном разрешениях.
 
 ## Лицензия
 
