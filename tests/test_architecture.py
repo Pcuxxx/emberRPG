@@ -224,7 +224,7 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
         self.assertEqual(roleplay["Ролевая игра · Агентность игрока"], "My custom agency rules must stay untouched.")
         self.assertIn("Ты — независимый ведущий", dnd["D&D · Роль ведущего"])
         self.assertNotIn("Ролевая игра · Взрослые темы и границы", roleplay)
-        self.assertEqual(version, "4")
+        self.assertEqual(version, "5")
 
     def test_default_system_prompt_bodies_use_russian_except_context_variables(self):
         for mode, prompts in (("roleplay", database.ROLEPLAY_PROMPTS), ("dnd", database.DND_PROMPTS)):

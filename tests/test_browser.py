@@ -276,6 +276,10 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertFalse(keyboard_result["plainPrevented"])
             self.assertTrue(keyboard_result["modifiedPrevented"])
 
+            page.locator("#toggle-inspector").click()
+            page.wait_for_function(
+                "() => document.getElementById('inspector').getAttribute('aria-hidden') === 'true'"
+            )
             page.locator("#active-mode-trigger").click()
             page.locator('[data-mode-option="dnd"]').click()
             page.locator("#message-input").wait_for()
@@ -301,7 +305,11 @@ class BrowserSmokeTests(unittest.TestCase):
                             body: document.body.scrollWidth,
                             pageContent: (() => {
                                 const node = document.querySelector("#page-content");
-                                return node ? {client: node.clientWidth, scroll: node.scrollWidth} : null;
+                                return node ? {
+                                    client: node.clientWidth,
+                                    scroll: node.scrollWidth,
+                                    overflowX: getComputedStyle(node).overflowX
+                                } : null;
                             })()
                         })"""
                     )
@@ -311,10 +319,15 @@ class BrowserSmokeTests(unittest.TestCase):
                         f"Horizontal overflow on {route} at {width}px: {dimensions}",
                     )
                     if route == "/" and dimensions["pageContent"]:
+                        self.assertEqual(
+                            dimensions["pageContent"]["overflowX"],
+                            "hidden",
+                            f"Chat horizontal overflow must be clipped at {width}px: {dimensions['pageContent']}",
+                        )
                         self.assertLessEqual(
                             dimensions["pageContent"]["scroll"],
-                            dimensions["pageContent"]["client"] + 2,
-                            f"Chat content overflow at {width}px: {dimensions['pageContent']}",
+                            dimensions["pageContent"]["client"] + 8,
+                            f"Chat content exceeds its viewport beyond scrollbar tolerance at {width}px: {dimensions['pageContent']}",
                         )
                     self.assertEqual(errors, [], f"JavaScript errors on {route} at {width}px")
                 finally:

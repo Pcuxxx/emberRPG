@@ -650,6 +650,9 @@ def init_db() -> None:
             "ui_density": "comfortable",
             "context_panel_default": "true",
             "confirm_before_delete": "true",
+            "show_message_timestamps": "false",
+            "send_on_enter": "true",
+            "chat_text_size": "normal",
         }
         conn.executemany(
             "INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",
