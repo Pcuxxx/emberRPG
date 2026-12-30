@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import base64
-import io
 import json
 import mimetypes
+import os
+import tempfile
 import re
 import sqlite3
 import zipfile
@@ -13,6 +14,7 @@ from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
 from database import DB_PATH, db, new_id, utc_now
@@ -1495,52 +1497,133 @@ def delete_gallery_image(image_id: str):
 
 @router.get("/api/advanced/backup")
 def export_backup():
-    memory = sqlite3.connect(":memory:")
+    descriptor, filename = tempfile.mkstemp(
+        prefix="ember-backup-",
+        suffix=".sqlite3",
+        dir=DB_PATH.parent,
+    )
+    os.close(descriptor)
+    snapshot = Path(filename)
     try:
-        source = sqlite3.connect(str(DB_PATH), timeout=20)
-        try:
-            source.backup(memory)
-        finally:
-            source.close()
-        # Connection.serialize() returns a consistent SQLite snapshot as bytes.
-        data = memory.serialize()
-    except (AttributeError, sqlite3.Error):
-        raise HTTPException(500, "Не удалось создать резервную копию базы данных.")
-    finally:
-        memory.close()
-    if not data:
-        raise HTTPException(500, "Резервная копия оказалась пустой.")
-    headers = {"Content-Disposition": 'attachment; filename="EmberRPG-backup.sqlite3"'}
-    return StreamingResponse(io.BytesIO(data), media_type="application/vnd.sqlite3", headers=headers)
+        with sqlite3.connect(str(DB_PATH), timeout=20) as source:
+            with sqlite3.connect(str(snapshot), timeout=20) as target:
+                source.backup(target)
+        if not snapshot.is_file() or snapshot.stat().st_size == 0:
+            raise sqlite3.DatabaseError("empty backup")
+        logger.info("BACKUP CREATED | bytes=%d", snapshot.stat().st_size)
+        return FileResponse(
+            path=snapshot,
+            filename="EmberRPG-backup.sqlite3",
+            media_type="application/vnd.sqlite3",
+            background=BackgroundTask(lambda: snapshot.unlink(missing_ok=True)),
+        )
+    except sqlite3.Error as exc:
+        snapshot.unlink(missing_ok=True)
+        logger.error("BACKUP FAILED | error-type=%s", exc.__class__.__name__)
+        raise HTTPException(500, "Не удалось создать резервную копию базы данных.") from exc
 
 
 @router.post("/api/advanced/restore")
 async def restore_backup(file: UploadFile = File(...)):
-    data = await file.read(250 * 1024 * 1024 + 1)
-    if len(data) > 250 * 1024 * 1024:
-        raise HTTPException(413, "Резервная копия больше 250 МБ.")
-    if not data.startswith(b"SQLite format 3\x00"):
-        raise HTTPException(415, "Файл не является SQLite-базой Ember RPG.")
-    temp = Path(str(DB_PATH) + ".restore-check")
-    temp.write_bytes(data)
+    max_bytes = 250 * 1024 * 1024
+    descriptor, filename = tempfile.mkstemp(
+        prefix="ember-restore-upload-",
+        suffix=".sqlite3",
+        dir=DB_PATH.parent,
+    )
+    os.close(descriptor)
+    uploaded = Path(filename)
+    total_bytes = 0
     try:
-        check = sqlite3.connect(str(temp))
-        integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
-        tables = {row[0] for row in check.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        check.close()
-        required = {"chats", "messages", "characters", "campaigns", "providers", "settings", "mode_settings", "game_states"}
-        if integrity != "ok" or not required.issubset(tables):
-            raise HTTPException(400, "Резервная копия повреждена или не является базой Ember RPG.")
-        source = sqlite3.connect(str(temp))
-        target = sqlite3.connect(str(DB_PATH), timeout=20)
+        with uploaded.open("wb") as target:
+            while chunk := await file.read(1024 * 1024):
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    raise HTTPException(413, "Резервная копия больше 250 МБ.")
+                target.write(chunk)
+
+        with uploaded.open("rb") as source_file:
+            if source_file.read(16) != b"SQLite format 3\x00":
+                raise HTTPException(415, "Файл не является SQLite-базой Ember RPG.")
+
+        with sqlite3.connect(str(uploaded), timeout=20) as check:
+            integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
+            tables = {
+                row[0]
+                for row in check.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }
+            if integrity != "ok":
+                raise HTTPException(400, "Резервная копия повреждена или не является базой Ember RPG.")
+            required = {
+                "chats", "messages", "characters", "campaigns", "providers",
+                "settings", "mode_settings", "game_states",
+            }
+            if not required.issubset(tables):
+                raise HTTPException(400, "В резервной копии отсутствуют обязательные таблицы Ember RPG.")
+
+        with db() as conn:
+            lock_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='generation_locks'"
+            ).fetchone()
+            active = conn.execute("SELECT COUNT(*) FROM generation_locks").fetchone()[0] if lock_table else 0
+        if active:
+            raise HTTPException(409, "Нельзя восстановить базу, пока выполняется генерация. Останови её и повтори.")
+
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        pre_restore = DB_PATH.parent / f"EmberRPG-pre-restore-{timestamp}.sqlite3"
+        with sqlite3.connect(str(DB_PATH), timeout=20) as source:
+            with sqlite3.connect(str(pre_restore), timeout=20) as target:
+                source.backup(target)
+
         try:
-            source.backup(target)
-        finally:
-            target.close()
-            source.close()
+            with sqlite3.connect(str(uploaded), timeout=20) as source:
+                with sqlite3.connect(str(DB_PATH), timeout=20) as target:
+                    source.backup(target)
+            with db() as conn:
+                if "generation_locks" in {
+                    row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                }:
+                    conn.execute("DELETE FROM generation_locks")
+                conn.execute(
+                    "UPDATE messages SET status='interrupted',content=CASE "
+                    "WHEN trim(content)='' THEN 'Генерация прервана восстановлением базы.' "
+                    "ELSE content END WHERE status='streaming'"
+                )
+        except Exception as restore_error:
+            logger.error(
+                "RESTORE FAILED | rollback=attempted | error-type=%s",
+                restore_error.__class__.__name__,
+            )
+            try:
+                with sqlite3.connect(str(pre_restore), timeout=20) as source:
+                    with sqlite3.connect(str(DB_PATH), timeout=20) as target:
+                        source.backup(target)
+            except sqlite3.Error as rollback_error:
+                logger.critical(
+                    "RESTORE ROLLBACK FAILED | backup=%s | error-type=%s",
+                    pre_restore.name,
+                    rollback_error.__class__.__name__,
+                )
+                raise HTTPException(
+                    500,
+                    f"Восстановление не удалось. Предыдущая база сохранена: {pre_restore.name}",
+                ) from restore_error
+            raise HTTPException(500, "Восстановление не удалось. Исходная база автоматически возвращена.") from restore_error
+
+        logger.info(
+            "BACKUP RESTORED | bytes=%d | pre_restore=%s",
+            total_bytes,
+            pre_restore.name,
+        )
+        return {
+            "ok": True,
+            "message": (
+                "База восстановлена. Предыдущая база сохранена в "
+                f"{pre_restore.name}. Перезапусти Ember RPG."
+            ),
+        }
     finally:
-        temp.unlink(missing_ok=True)
-    return {"ok": True, "message": "База восстановлена. Перезапусти Ember RPG, чтобы обновить все открытые данные."}
+        uploaded.unlink(missing_ok=True)
 
 
 @router.get("/advanced", include_in_schema=False)
