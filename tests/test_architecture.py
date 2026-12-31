@@ -723,15 +723,15 @@ class APIIntegrationTests(TemporaryDatabaseCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
-        self.assertEqual(response.json()["version"], "0.9.6")
+        self.assertEqual(response.json()["version"], "0.9.7")
 
     def test_root_serves_the_local_application_shell(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("RPG workspace", response.text)
-        self.assertIn("v0.9.6", response.text)
-        self.assertIn("/static/icon.svg?v=0.9.6", response.text)
-        self.assertIn("/static/styles.css?v=0.9.6", response.text)
+        self.assertIn("v0.9.7", response.text)
+        self.assertIn("/static/icon.svg?v=0.9.7", response.text)
+        self.assertIn("/static/styles.css?v=0.9.7", response.text)
 
     def test_global_interface_settings_are_validated_and_persisted(self):
         response = self.client.post("/api/settings", json={"values": {
