@@ -710,7 +710,7 @@ class BrowserSmokeTests(unittest.TestCase):
                 lambda response: response.url.endswith("/api/advanced/npcs")
                 and response.request.method == "POST"
             ) as save_response:
-                form.locator('button[type="submit"]').click()
+                form.locator('[data-action="save-npc"]').click()
             save_result = save_response.value
             self.assertEqual(save_result.status, 200, save_result.text())
             saved = page.evaluate("""async (chatId) =>

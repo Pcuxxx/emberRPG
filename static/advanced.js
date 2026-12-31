@@ -36,6 +36,24 @@
   const empty = (title, text) => `<div class="empty"><strong>${esc(title)}</strong>${esc(text)}</div>`;
   const panel = (title, subtitle, content, action = '') => `<section class="panel"><div class="panel-head"><div><h2>${esc(title)}</h2>${subtitle ? `<div class="panel-subtitle">${esc(subtitle)}</div>` : ''}</div>${action}</div>${content}</section>`;
 
+  async function saveNpcForm(form) {
+    if (!form.reportValidity()) return;
+    const data = new FormData(form);
+    const payload = Object.fromEntries(data.entries());
+    payload.campaign_id = campaignId() || null;
+    payload.chat_id = campaignId() ? null : state.chatId;
+    payload.knowledge = String(payload.knowledge || '').split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+    try { payload.relationships = payload.relationships ? JSON.parse(payload.relationships) : {}; }
+    catch { throw new Error('Отношения должны быть корректным JSON-объектом.'); }
+    try { payload.statblock = payload.statblock ? JSON.parse(payload.statblock) : null; }
+    catch { throw new Error('Статблок NPC содержит повреждённый JSON. Сгенерируй его заново.'); }
+    await api('/api/advanced/npcs', { method: 'POST', body: JSON.stringify(payload) });
+    notify('NPC и его боевой профиль сохранены.');
+    form.reset();
+    $('#npc-statblock-preview').innerHTML = '';
+    await refreshAll('npcs');
+  }
+
   async function loadOverview(preferredId = state.chatId) {
     const query = preferredId ? `?chat_id=${encodeURIComponent(preferredId)}` : '';
     state.data = await api(`/api/advanced/overview${query}`);
@@ -378,7 +396,7 @@
               <div class="button-row"><button class="btn" type="button" data-action="generate-npc-statblock">✦ Сгенерировать статблок</button><span class="field-help">Результат не сохраняется, пока ты не нажмёшь «Сохранить NPC».</span></div>
               <div id="npc-statblock-preview"></div>
             </div>
-            <div class="wide button-row"><button class="btn primary" type="submit">Сохранить NPC</button><button class="btn ghost" type="reset">Очистить форму</button></div>
+            <div class="wide button-row"><button class="btn primary" type="button" data-action="save-npc">Сохранить NPC</button><button class="btn ghost" type="reset">Очистить форму</button></div>
           </form>`)}
         </div>
         <div class="col-8">${panel(`Персонажи мира · ${state.npcs.length}`, chat.campaign_id ? 'NPC кампании и текущей сцены' : 'NPC текущей сцены', state.npcs.length ? `<div class="list">${state.npcs.map(npc => `<div class="list-item"><div class="list-item-head"><div><strong>${esc(npc.name)}</strong><div class="panel-subtitle">${esc(npc.role || 'Без указанной роли')}</div></div><div class="button-row"><button class="btn small" data-action="edit-npc" data-id="${esc(npc.id)}">Изменить</button><button class="btn small danger" data-action="delete-npc" data-id="${esc(npc.id)}">Удалить</button></div></div><p>${esc(npc.motivation || npc.description || 'Описание пока не заполнено.')}</p><p><span class="muted">Цели:</span> ${esc(npc.goals || 'не указаны')}<br><span class="muted">Секреты:</span> ${esc(npc.secrets || 'не указаны')}</p>${npc.statblock?.challenge_rating ? '<details class="npc-statblock-details"><summary>Боевой профиль · CR ' + esc(npc.statblock.challenge_rating) + '</summary>' + npcStatblockMarkup(npc.statblock) + '</details>' : '<div class="field-help">Боевой статблок пока не добавлен.</div>'}</div>`).join('')}</div>` : empty('NPC ещё не добавлены', 'Создай первого персонажа мира в форме слева.'))}
@@ -613,6 +631,9 @@
         };
         await api(`/api/advanced/characters/${state.sheetCharacterId}/sheet`, { method: 'PUT', body: JSON.stringify({ sheet }) }); notify('Лист персонажа сохранён.'); await refreshAll('characters');
       }
+      else if (action === 'save-npc') {
+        await saveNpcForm($('#npc-form'));
+      }
       else if (action === 'generate-npc-statblock') {
         const form = $('#npc-form');
         const data = Object.fromEntries(new FormData(form).entries());
@@ -691,12 +712,7 @@
         await api(path, { method: 'PUT', body: JSON.stringify({ values: { [key]: value } }) }); notify('Запись состояния сохранена.'); await renderState();
       }
       else if (form.id === 'npc-form') {
-        const data = new FormData(form); const payload = Object.fromEntries(data.entries());
-        payload.campaign_id = campaignId() || null; payload.chat_id = campaignId() ? null : state.chatId;
-        payload.knowledge = String(payload.knowledge || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
-        try { payload.relationships = payload.relationships ? JSON.parse(payload.relationships) : {}; } catch { throw new Error('Отношения должны быть корректным JSON-объектом.'); }
-        try { payload.statblock = payload.statblock ? JSON.parse(payload.statblock) : null; } catch { throw new Error('Статблок NPC содержит повреждённый JSON. Сгенерируй его заново.'); }
-        await api('/api/advanced/npcs', { method: 'POST', body: JSON.stringify(payload) }); notify('NPC и его боевой профиль сохранены.'); form.reset(); $('#npc-statblock-preview').innerHTML = ''; await refreshAll('npcs');
+        await saveNpcForm(form);
       }
       else if (form.id === 'encounter-form') {
         const data = new FormData(form); const title = data.get('title'); await api(`/api/advanced/scenes/${state.chatId}/encounters`, { method: 'POST', body: JSON.stringify({ title }) }); notify('Столкновение создано.'); await refreshAll('encounter');
