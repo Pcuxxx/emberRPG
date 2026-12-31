@@ -48,7 +48,7 @@ from dnd_engine import (
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-VERSION = "0.9.5"
+VERSION = "0.9.6"
 logger = logging.getLogger("ember")
 # Keep background lease timers isolated from tests or subsystems that patch
 # asyncio.sleep to accelerate provider retry/backoff paths.

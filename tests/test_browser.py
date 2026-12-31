@@ -651,5 +651,85 @@ class BrowserSmokeTests(unittest.TestCase):
             page.close()
 
 
+
+    def test_npc_statblock_preview_save_and_encounter_autofill(self):
+        page, errors = self.new_page()
+        try:
+            page.goto(self.base_url, wait_until="domcontentloaded")
+            created = page.evaluate("""async () => {
+                const c = await fetch('/api/characters', {
+                    method:'POST', headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({name:'NPC test anchor'})
+                }).then(r => r.json());
+                const campaign = await fetch('/api/campaigns', {
+                    method:'POST', headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({name:'NPC statblock test'})
+                }).then(r => r.json());
+                const chat = await fetch('/api/chats', {
+                    method:'POST', headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({mode:'dnd',character_id:c.id,campaign_id:campaign.id,title:'NPC test scene'})
+                }).then(r => r.json());
+                return {character:c,campaign,chat};
+            }""")
+            mocked = {
+                "schema_version": 1, "ruleset_version": "2024", "ruleset": "D&D 5e (2024)",
+                "challenge_rating": "2", "xp": 450, "proficiency_bonus": 2,
+                "creature_type": "Humanoid", "size": "Medium", "alignment": "Neutral",
+                "armor_class": 15, "armor_class_note": "scale mail", "hit_points": 38,
+                "hit_dice": "7d8 + 7", "initiative": 2,
+                "speed": {"walk": 30, "climb": 0, "fly": 0, "swim": 0, "burrow": 0},
+                "abilities": {"str": 12, "dex": 14, "con": 12, "int": 10, "wis": 11, "cha": 10},
+                "ability_modifiers": {"str": 1, "dex": 2, "con": 1, "int": 0, "wis": 0, "cha": 0},
+                "saving_throws": {}, "skills": {},
+                "damage_vulnerabilities": [], "damage_resistances": [], "damage_immunities": [],
+                "condition_immunities": [], "senses": [], "languages": ["Common"],
+                "traits": [], "actions": [{"name": "Spear", "description": "Melee Attack Roll: +3, reach 5 ft. Hit: 5 (1d6 + 2) piercing damage."}],
+                "bonus_actions": [], "reactions": [], "legendary_actions": [],
+                "spellcasting": "", "tactics": "Holds the line.",
+                "model": "browser-test-model", "generated_at": "2026-12-31T12:00:00Z",
+                "balance_note": "CR is an estimate.",
+            }
+            page.route(
+                "**/api/advanced/npcs/generate-statblock",
+                lambda route: route.fulfill(status=200, content_type="application/json",
+                    body=json.dumps({"statblock": mocked, "usage": {}}, ensure_ascii=False)),
+            )
+            page.goto(f"{self.base_url}/advanced", wait_until="domcontentloaded")
+            page.locator('.side-item[data-view="npcs"]').click()
+            form = page.locator("#npc-form")
+            form.locator('input[name="name"]').fill("Городской страж")
+            form.locator('input[name="role"]').fill("Караульный")
+            form.locator('textarea[name="description"]').fill("Стоит на воротах.")
+            form.locator('select[name="challenge_rating"]').select_option("2")
+            form.locator('[data-action="generate-npc-statblock"]').click()
+            page.locator("#npc-statblock-preview").get_by_text("450 XP").wait_for()
+            page.locator("#npc-statblock-preview").get_by_text("Spear").wait_for()
+            self.assertTrue(form.locator('input[name="statblock"]').input_value())
+
+            form.locator('button[type="submit"]').click()
+            page.locator(".toast").filter(has_text="NPC и его боевой профиль сохранены").wait_for()
+            saved = page.evaluate("""async (chatId) =>
+                fetch('/api/advanced/scenes/' + chatId + '/npcs').then(r => r.json())""", created["chat"]["id"])
+            npc = next(item for item in saved if item["name"] == "Городской страж")
+            self.assertEqual(npc["statblock"]["hit_points"], 38)
+            self.assertEqual(npc["statblock"]["armor_class"], 15)
+
+            page.evaluate("""async (chatId) => fetch('/api/advanced/scenes/' + chatId + '/encounters', {
+                method:'POST', headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({title:'Autofill encounter'})
+            }).then(r => r.json())""", created["chat"]["id"])
+            page.locator('.side-item[data-view="encounter"]').click()
+            encounter_form = page.locator("#encounter-member-form")
+            encounter_form.locator('select[name="kind"]').select_option("npc")
+            encounter_form.locator('select[name="entity"]').select_option(npc["id"])
+            self.assertEqual(encounter_form.locator('input[name="name"]').input_value(), "Городской страж")
+            self.assertEqual(encounter_form.locator('input[name="hp_current"]').input_value(), "38")
+            self.assertEqual(encounter_form.locator('input[name="hp_max"]').input_value(), "38")
+            self.assertEqual(encounter_form.locator('input[name="armor_class"]').input_value(), "15")
+            self.assertEqual(encounter_form.locator('input[name="initiative"]').input_value(), "2")
+            self.assertEqual(errors, [])
+        finally:
+            page.close()
+
 if __name__ == "__main__":
     unittest.main()

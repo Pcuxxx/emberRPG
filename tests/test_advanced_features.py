@@ -216,5 +216,97 @@ class AdvancedFeatureTests(unittest.TestCase):
         self.assertEqual(invalid.status_code, 415)
 
 
+
+    def test_npc_statblock_validation_calculates_xp_pb_and_rejects_bad_values(self):
+        raw = {
+            "size": "Medium", "creature_type": "Humanoid", "alignment": "Neutral",
+            "armor_class": 15, "armor_class_note": "chain shirt", "hit_points": 38,
+            "hit_dice": "7d8 + 7", "initiative_bonus": 3,
+            "speed": {"walk": 30, "climb": 0, "fly": 0, "swim": 0, "burrow": 0},
+            "abilities": {"str": 12, "dex": 16, "con": 12, "int": 11, "wis": 13, "cha": 10},
+            "saving_throws": {"dex": 5}, "skills": {"Perception": 3},
+            "damage_vulnerabilities": [], "damage_resistances": ["poison"],
+            "damage_immunities": [], "condition_immunities": [],
+            "senses": ["darkvision 60 ft."], "languages": ["Common"],
+            "traits": [{"name": "Keen Hearing", "description": "Has advantage on hearing checks."}],
+            "actions": [{"name": "Shortsword", "description": "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) piercing damage."}],
+            "bonus_actions": [], "reactions": [], "legendary_actions": [],
+            "spellcasting": "", "tactics": "Keeps to cover.",
+        }
+        result = advanced_features._normalise_dnd5e_npc_statblock(raw, "3", "2024", "unit-test", "now")
+        self.assertEqual(result["xp"], 700)
+        self.assertEqual(result["proficiency_bonus"], 2)
+        self.assertEqual(result["initiative"], 3)
+        self.assertEqual(result["ability_modifiers"]["dex"], 3)
+        self.assertEqual(result["ruleset"], "D&D 5e (2024)")
+        self.assertEqual(result["damage_resistances"], ["poison"])
+
+        with self.assertRaises(ValueError):
+            advanced_features._normalise_dnd5e_npc_statblock({**raw, "armor_class": 99}, "3", "2024")
+        with self.assertRaises(ValueError):
+            advanced_features._normalise_dnd5e_npc_statblock({**raw, "challenge_rating": "4"}, "3", "2024")
+        with self.assertRaises(ValueError):
+            advanced_features._normalise_dnd5e_npc_statblock({**raw, "actions": []}, "3", "2024")
+        with self.assertRaises(ValueError):
+            advanced_features._normalise_dnd5e_npc_statblock(raw, "3", "homebrew")
+
+    def test_npc_statblock_generation_and_save_round_trip(self):
+        raw = {
+            "size": "Medium", "creature_type": "Humanoid", "alignment": "Neutral",
+            "armor_class": 14, "armor_class_note": "leather armor", "hit_points": 27,
+            "hit_dice": "6d8", "initiative_bonus": 2,
+            "speed": {"walk": 30, "climb": 0, "fly": 0, "swim": 0, "burrow": 0},
+            "abilities": {"str": 10, "dex": 14, "con": 10, "int": 12, "wis": 13, "cha": 11},
+            "saving_throws": {"dex": 4}, "skills": {"Stealth": 4},
+            "damage_vulnerabilities": [], "damage_resistances": [],
+            "damage_immunities": [], "condition_immunities": [],
+            "senses": ["passive Perception 11"], "languages": ["Common"],
+            "traits": [], "actions": [{"name": "Dagger", "description": "Melee Attack Roll: +4, reach 5 ft. Hit: 4 (1d4 + 2) piercing damage."}],
+            "bonus_actions": [], "reactions": [], "legendary_actions": [],
+            "spellcasting": "", "tactics": "Ambushes isolated targets.",
+        }
+        with patch.object(advanced_features, "get_provider", return_value={"id": "test-provider", "model": "npc-test-model", "enabled": 1}), patch.object(
+            advanced_features, "complete_text",
+            new=AsyncMock(return_value={"text": json.dumps(raw), "model": "npc-test-model", "usage": {"total_tokens": 12}}),
+        ):
+            generated = self.client.post("/api/advanced/npcs/generate-statblock", json={
+                "chat_id": self.chat["id"], "name": "Ночной дозорный", "role": "Разведчик",
+                "description": "Скрытный дозорный пригородных дорог.", "challenge_rating": "1",
+                "ruleset_version": "2014", "combat_role": "skirmisher", "provider_id": "test-provider",
+            })
+        self.assertEqual(generated.status_code, 200, generated.text)
+        statblock = generated.json()["statblock"]
+        self.assertEqual(statblock["xp"], 200)
+        self.assertEqual(statblock["proficiency_bonus"], 2)
+        self.assertEqual(statblock["ruleset_version"], "2014")
+        self.assertEqual(statblock["hit_points"], 27)
+
+        saved = self.client.post("/api/advanced/npcs", json={
+            "campaign_id": self.campaign["id"], "name": "Ночной дозорный", "role": "Разведчик",
+            "description": "Скрытный дозорный пригородных дорог.", "statblock": statblock,
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        npc = saved.json()
+        self.assertEqual(npc["statblock"]["challenge_rating"], "1")
+        self.assertEqual(npc["statblock"]["xp"], 200)
+
+        edited = self.client.post("/api/advanced/npcs", json={
+            "id": npc["id"], "campaign_id": self.campaign["id"], "name": "Ночной дозорный",
+            "role": "Старший разведчик", "description": "Обновлённое описание.",
+        })
+        self.assertEqual(edited.status_code, 200, edited.text)
+        self.assertEqual(edited.json()["statblock"]["hit_points"], 27)
+        listed = self.client.get(f"/api/advanced/scenes/{self.chat['id']}/npcs")
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json()[0]["statblock"]["ruleset_version"], "2014")
+
+    def test_existing_npc_table_gets_statblock_column_migration(self):
+        with database.db() as conn:
+            conn.execute("ALTER TABLE campaign_npcs DROP COLUMN statblock_json")
+        advanced_features.init_advanced_db()
+        with database.db() as conn:
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(campaign_npcs)")}
+        self.assertIn("statblock_json", columns)
+
 if __name__ == "__main__":
     unittest.main()
