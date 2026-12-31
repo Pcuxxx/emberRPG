@@ -227,8 +227,7 @@ def init_advanced_db() -> None:
             conn.execute("ALTER TABLE campaign_npcs ADD COLUMN statblock_json TEXT NOT NULL DEFAULT '{}'")
 
 
-def _one(conn: sqlite3.Connection, query: str, params: tuple = ()):
-
+def _one(conn: sqlite3.Connection, query: str, params: tuple = ()) -> dict[str, Any] | None:
     row = conn.execute(query, params).fetchone()
     return dict(row) if row else None
 
