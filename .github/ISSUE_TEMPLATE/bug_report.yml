@@ -1,42 +1,61 @@
-name: Bug report
-description: Report a reproducible problem in Ember RPG.
-labels: [bug]
+name: Сообщить об ошибке
+description: Сообщить о сбое или неправильном поведении Ember RPG.
+title: "[Bug]: "
 body:
-  - type: textarea
-    id: summary
+  - type: markdown
     attributes:
-      label: What happened?
-      description: Describe the problem and expected behavior.
-    validations:
-      required: true
+      value: |
+        Перед отправкой проверь, что ошибка воспроизводится на актуальной версии.
+        Не прикладывай API-ключи, приватные переписки, файлы базы данных или ключ шифрования.
   - type: input
     id: version
     attributes:
-      label: Ember RPG version
-      placeholder: 0.2.0
+      label: Версия Ember RPG
+      description: Укажи версию из последнего релиза или интерфейса приложения.
+      placeholder: "0.9.7"
     validations:
       required: true
-  - type: input
-    id: environment
+  - type: dropdown
+    id: operating-system
     attributes:
-      label: Operating system and Python version
-      placeholder: Windows 11, Python 3.12
+      label: Операционная система
+      options:
+        - Windows
+        - Linux
+        - macOS
+        - Другая
     validations:
       required: true
   - type: textarea
-    id: reproduction
+    id: steps
     attributes:
-      label: Steps to reproduce
-      placeholder: |-
-        1. Open ...
-        2. Choose ...
-        3. Send ...
+      label: Как повторить ошибку
+      description: Опиши действия по шагам.
+      placeholder: |
+        1. Открыть...
+        2. Перейти...
+        3. Нажать...
     validations:
       required: true
-  - type: checkboxes
-    id: privacy
+  - type: textarea
+    id: expected
     attributes:
-      label: Privacy check
-      options:
-        - label: I removed API keys, chat transcripts, database files and personal data from logs/screenshots.
-          required: true
+      label: Ожидаемое поведение
+      placeholder: Что должно было произойти?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Фактическое поведение
+      placeholder: Что произошло вместо этого?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Сообщения консоли и дополнительные сведения
+      description: Удали из текста ключи, токены, личные данные и содержимое переписок.
+      render: text
+    validations:
+      required: false

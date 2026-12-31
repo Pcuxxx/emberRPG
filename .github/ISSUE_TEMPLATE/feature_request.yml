@@ -1,22 +1,37 @@
-name: Feature request
-description: Suggest a focused improvement.
-labels: [enhancement]
+name: Предложить улучшение
+description: Предложить новую возможность или улучшение существующей функции.
+title: "[Feature]: "
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Опиши проблему или неудобство, которое должно решить предложение.
+        Чем конкретнее сценарий использования, тем проще оценить идею.
   - type: textarea
     id: problem
     attributes:
-      label: What problem should this solve?
+      label: Какую проблему нужно решить?
+      placeholder: Что сейчас неудобно или чего не хватает?
     validations:
       required: true
   - type: textarea
-    id: proposal
+    id: solution
     attributes:
-      label: Proposed behavior
+      label: Предлагаемое решение
+      placeholder: Как это должно работать с точки зрения пользователя?
     validations:
       required: true
   - type: textarea
     id: alternatives
     attributes:
-      label: Alternatives considered
+      label: Рассмотренные альтернативы
+      placeholder: Какие обходные пути или варианты уже пробовал?
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Дополнительный контекст
+      description: Скриншоты и примеры приветствуются. Не прикладывай секреты или приватные данные.
     validations:
       required: false

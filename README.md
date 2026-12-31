@@ -2,9 +2,15 @@
 
 Локальное приложение для AI-ролеплея и настольных RPG. Создавай персонажей и сцены, веди кампании, настраивай модели и сохраняй историю в одном месте.
 
-**[Скачать Ember RPG](https://github.com/Pcuxxx/emberRPG/releases/latest)** · **[Все релизы](https://github.com/Pcuxxx/emberRPG/releases)** · [Документация](#документация)
+**Локальное приложение для AI-ролеплея и настольных RPG.** Создавай персонажей, строй миры и веди кампании с моделями, которые выбираешь сам.
 
-Версия 0.9.5 добавляет ИИ-генерацию базовых характеристик персонажей D&D 5e. Модель распределяет официальный бюджет Point Buy в 27 очков, а сервер проверяет каждый показатель и сумму; сохраняется краткое обоснование всех шести характеристик. Результат можно отредактировать перед сохранением.
+[![Latest release](https://img.shields.io/github/v/release/Pcuxxx/emberRPG?label=release)](https://github.com/Pcuxxx/emberRPG/releases/latest)
+[![CI](https://github.com/Pcuxxx/emberRPG/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Pcuxxx/emberRPG/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/Pcuxxx/emberRPG)](LICENSE)
+
+**[Скачать последнюю версию](https://github.com/Pcuxxx/emberRPG/releases/latest)** · **[Все релизы](https://github.com/Pcuxxx/emberRPG/releases)** · [Документация](#документация) · [История изменений](CHANGELOG.md)
+
+> **Актуальная версия — 0.9.7.** Обновлён протокол ведущего D&D: игровой цикл, три столпа, поведение NPC и контекст инициативы. [Что изменилось в релизе](https://github.com/Pcuxxx/emberRPG/releases/tag/v0.9.7).
 
 ---
 
