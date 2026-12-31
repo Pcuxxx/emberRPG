@@ -133,7 +133,7 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
         self.assertEqual(prompts["D&D · Соглашение о правилах"], "My custom DM rules must survive.")
         self.assertIn("D&D · Автоматические проверки · Протокол движка", prompts)
         self.assertIn("D&D · Независимый арбитраж", prompts)
-        self.assertEqual(version, "5")
+        self.assertEqual(version, "6")
 
     def test_prompt_v4_refresh_updates_only_untouched_dm_blocks(self):
         old_role = (
@@ -186,7 +186,44 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
         )
         self.assertEqual(prompts["D&D · Броски и честность"], "My own dice rules.")
         self.assertIn("D&D · Независимый арбитраж", prompts)
-        self.assertEqual(version, "5")
+        self.assertEqual(version, "6")
+
+    def test_prompt_v5_migration_adds_dm_training_blocks_and_preserves_custom_text(self):
+        with database.db() as conn:
+            conn.execute("UPDATE settings SET value='5' WHERE key='prompt_seed_version'")
+            conn.execute(
+                "UPDATE prompt_blocks SET content='My custom DM voice.' WHERE mode='dnd' AND name='D&D · Роль ведущего'"
+            )
+        database.init_db()
+        with database.db() as conn:
+            prompts = {
+                row["name"]: row["content"]
+                for row in conn.execute("SELECT name,content FROM prompt_blocks WHERE mode='dnd'")
+            }
+            version = conn.execute(
+                "SELECT value FROM settings WHERE key='prompt_seed_version'"
+            ).fetchone()["value"]
+        self.assertEqual(prompts["D&D · Роль ведущего"], "My custom DM voice.")
+        expected = {
+            "D&D · Цикл игры и три столпа",
+            "D&D · Постановка сцен и темп",
+            "D&D · Социальная игра и живые NPC",
+            "D&D · Исследование, путешествия и опасности",
+            "D&D · Тактическое сражение и инициатива",
+            "D&D · Заклинания, классы и ресурсы",
+            "D&D · Партия, агентность и общий фокус",
+        }
+        self.assertTrue(expected.issubset(prompts))
+        self.assertEqual(version, "6")
+        database.init_db()
+        with database.db() as conn:
+            counts = {
+                row["name"]: row["count"]
+                for row in conn.execute(
+                    "SELECT name,COUNT(*) AS count FROM prompt_blocks WHERE mode='dnd' GROUP BY name"
+                )
+            }
+        self.assertTrue(all(counts[name] == 1 for name in expected))
 
     def test_prompt_seed_migration_adds_missing_defaults_without_overwriting_custom_text(self):
         with database.db() as conn:
@@ -268,7 +305,7 @@ class ModeAndMemoryTests(TemporaryDatabaseCase):
         self.assertEqual(roleplay["Ролевая игра · Агентность игрока"], "My custom agency rules must stay untouched.")
         self.assertIn("Ты — независимый ведущий", dnd["D&D · Роль ведущего"])
         self.assertNotIn("Ролевая игра · Взрослые темы и границы", roleplay)
-        self.assertEqual(version, "5")
+        self.assertEqual(version, "6")
 
     def test_default_system_prompt_bodies_use_russian_except_context_variables(self):
         for mode, prompts in (("roleplay", database.ROLEPLAY_PROMPTS), ("dnd", database.DND_PROMPTS)):
