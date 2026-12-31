@@ -36,6 +36,24 @@
   const empty = (title, text) => `<div class="empty"><strong>${esc(title)}</strong>${esc(text)}</div>`;
   const panel = (title, subtitle, content, action = '') => `<section class="panel"><div class="panel-head"><div><h2>${esc(title)}</h2>${subtitle ? `<div class="panel-subtitle">${esc(subtitle)}</div>` : ''}</div>${action}</div>${content}</section>`;
 
+  async function saveNpcForm(form) {
+    if (!form.reportValidity()) return;
+    const data = new FormData(form);
+    const payload = Object.fromEntries(data.entries());
+    payload.campaign_id = campaignId() || null;
+    payload.chat_id = campaignId() ? null : state.chatId;
+    payload.knowledge = String(payload.knowledge || '').split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+    try { payload.relationships = payload.relationships ? JSON.parse(payload.relationships) : {}; }
+    catch { throw new Error('Отношения должны быть корректным JSON-объектом.'); }
+    try { payload.statblock = payload.statblock ? JSON.parse(payload.statblock) : null; }
+    catch { throw new Error('Статблок NPC содержит повреждённый JSON. Сгенерируй его заново.'); }
+    await api('/api/advanced/npcs', { method: 'POST', body: JSON.stringify(payload) });
+    notify('NPC и его боевой профиль сохранены.');
+    form.reset();
+    $('#npc-statblock-preview').innerHTML = '';
+    await refreshAll('npcs');
+  }
+
   async function loadOverview(preferredId = state.chatId) {
     const query = preferredId ? `?chat_id=${encodeURIComponent(preferredId)}` : '';
     state.data = await api(`/api/advanced/overview${query}`);
@@ -310,14 +328,53 @@
       </div>`;
   }
 
+  function npcStatblockMarkup(statblock) {
+    if (!statblock) return '';
+    const abilityLabels = { str: 'СИЛ', dex: 'ЛОВ', con: 'ТЕЛ', int: 'ИНТ', wis: 'МДР', cha: 'ХАР' };
+    const abilityMarkup = Object.entries(abilityLabels).map(([key, label]) => {
+      const score = Number(statblock.abilities?.[key] ?? 10);
+      const modifier = Number(statblock.ability_modifiers?.[key] ?? Math.floor((score - 10) / 2));
+      return '<div><b>' + label + '</b><strong>' + score + '</strong><small>' + (modifier >= 0 ? '+' : '') + modifier + '</small></div>';
+    }).join('');
+    const speedLabels = { walk: 'ходьба', climb: 'лазание', fly: 'полёт', swim: 'плавание', burrow: 'рытьё' };
+    const speeds = Object.entries(speedLabels).filter(([key]) => Number(statblock.speed?.[key] || 0) > 0)
+      .map(([key, label]) => label + ' ' + Number(statblock.speed[key]) + ' фт.').join(' · ');
+    const featureList = (title, rows) => (Array.isArray(rows) && rows.length)
+      ? '<section class="npc-statblock-section"><h4>' + esc(title) + '</h4><ul>' + rows.map(row =>
+          '<li><b>' + esc(row.name) + '.</b> ' + esc(row.description) + '</li>').join('') + '</ul></section>'
+      : '';
+    const listText = (values) => Array.isArray(values) && values.length ? values.map(esc).join(', ') : '—';
+    return '<div class="npc-statblock">' +
+      '<div class="npc-statblock-heading"><strong>' + esc(statblock.ruleset || 'D&D 5e') + ' · CR ' + esc(statblock.challenge_rating) + '</strong>' +
+      '<span>' + Number(statblock.xp || 0).toLocaleString() + ' XP · БМ +' + Number(statblock.proficiency_bonus || 0) + '</span></div>' +
+      '<div class="npc-statblock-core"><div><small>Класс брони</small><b>' + Number(statblock.armor_class || 0) + '</b><span>' + esc(statblock.armor_class_note || '') + '</span></div>' +
+      '<div><small>Хиты</small><b>' + Number(statblock.hit_points || 0) + '</b><span>' + esc(statblock.hit_dice || '') + '</span></div>' +
+      '<div><small>Инициатива</small><b>' + (Number(statblock.initiative || 0) >= 0 ? '+' : '') + Number(statblock.initiative || 0) + '</b><span>Ловкость</span></div></div>' +
+      '<p class="npc-statblock-meta">' + esc(statblock.size) + ' ' + esc(statblock.creature_type) + ' · ' + esc(statblock.alignment || 'Unaligned') +
+      (speeds ? ' · ' + esc(speeds) : '') + '</p>' +
+      '<div class="npc-statblock-abilities">' + abilityMarkup + '</div>' +
+      '<p class="npc-statblock-meta"><b>Спасброски:</b> ' + esc(Object.entries(statblock.saving_throws || {}).map(([k,v]) => k.toUpperCase() + ' +' + v).join(', ') || '—') +
+      ' · <b>Навыки:</b> ' + esc(Object.entries(statblock.skills || {}).map(([k,v]) => k + ' +' + v).join(', ') || '—') + '</p>' +
+      '<p class="npc-statblock-meta"><b>Сопротивления:</b> ' + esc(listText(statblock.damage_resistances)) +
+      ' · <b>Иммунитеты:</b> ' + esc(listText(statblock.damage_immunities)) +
+      ' · <b>Уязвимости:</b> ' + esc(listText(statblock.damage_vulnerabilities)) + '</p>' +
+      featureList('Особенности', statblock.traits) + featureList('Действия', statblock.actions) +
+      featureList('Бонусные действия', statblock.bonus_actions) + featureList('Реакции', statblock.reactions) +
+      featureList('Легендарные действия', statblock.legendary_actions) +
+      (statblock.spellcasting ? '<section class="npc-statblock-section"><h4>Заклинания</h4><p>' + esc(statblock.spellcasting) + '</p></section>' : '') +
+      (statblock.tactics ? '<section class="npc-statblock-section"><h4>Тактика</h4><p>' + esc(statblock.tactics) + '</p></section>' : '') +
+      '<p class="npc-statblock-warning">' + esc(statblock.balance_note || 'Проверь сложность столкновения под свою группу.') + '</p></div>';
+  }
+
   async function renderNPCs() {
     const chat = selectedChat();
     state.npcs = await api(`/api/advanced/scenes/${state.chatId}/npcs`);
-    root.innerHTML = `${pageHeader('NPC INTELLIGENCE', 'NPC и отношения', 'У каждого важного персонажа мира есть собственная мотивация, секреты, цели, воспоминания и отношения. Данные не становятся известны игроку автоматически: модель должна учитывать, кто и что знает.')}
+    root.innerHTML = `${pageHeader('NPC INTELLIGENCE', 'NPC и отношения', 'Досье, секреты и боевые параметры живут отдельно от листов персонажей игроков. Генератор создаёт монстроподобный статблок по целевому CR, а не распределяет 27 очков Point Buy.')}
       <div class="grid">
-        <div class="col-4">${panel('Новый NPC', 'Создай или опиши персонажа мира', `
+        <div class="col-4">${panel('Досье NPC', 'Сюжетные сведения и боевой профиль', `
           <form id="npc-form" class="form-grid">
             <input type="hidden" name="id">
+            <input type="hidden" name="statblock">
             <label class="field wide">Имя<input name="name" required maxlength="100" placeholder="Имя персонажа"></label>
             <label class="field wide">Роль / должность<input name="role" maxlength="100" placeholder="Капитан стражи, торговец…"></label>
             <label class="field wide">Описание<textarea name="description" maxlength="4000" placeholder="Внешность, манера речи и факты биографии"></textarea></label>
@@ -327,10 +384,22 @@
             <label class="field wide">Память / события<textarea name="memories" maxlength="4000" placeholder="Что NPC помнит о партии и последних событиях"></textarea></label>
             <label class="field wide">Известные факты<textarea name="knowledge" placeholder="Каждый факт с новой строки"></textarea></label>
             <label class="field wide">Отношения (JSON)<textarea name="relationships" placeholder='{"Игрок": "доверяет на 20/100"}'></textarea></label>
-            <div class="wide button-row"><button class="btn primary" type="submit">Сохранить NPC</button><button class="btn ghost" type="reset">Очистить форму</button></div>
+            <div class="npc-generator wide">
+              <div class="npc-generator-heading"><strong>Боевой статблок</strong><span>Отдельные правила монстров D&D</span></div>
+              <div class="form-grid">
+                <label class="field">Редакция<select name="ruleset_version"><option value="2024" selected>D&D 5e · 2024</option><option value="2014">D&D 5e · 2014</option></select></label>
+                <label class="field">Рейтинг опасности (CR)<select name="challenge_rating">${['0','1/8','1/4','1/2',...Array.from({length:30},(_,i)=>String(i+1))].map(cr => `<option value="${cr}" ${cr==='1'?'selected':''}>CR ${cr}</option>`).join('')}</select></label>
+                <label class="field">Боевой архетип<select name="combat_role"><option value="skirmisher">Манёвренный</option><option value="brute">Громила</option><option value="defender">Защитник</option><option value="caster">Заклинатель</option><option value="controller">Контролёр</option><option value="support">Поддержка</option><option value="noncombatant">Не боец</option></select></label>
+                <label class="field">Тип существа<input name="creature_type" value="Humanoid" maxlength="80"></label>
+                <label class="field wide">Дополнительные требования<textarea name="brief" maxlength="2000" placeholder="Например: скрытный охотник, избегает прямого боя, сражается ядовитыми стрелами."></textarea></label>
+              </div>
+              <div class="button-row"><button class="btn" type="button" data-action="generate-npc-statblock">✦ Сгенерировать статблок</button><span class="field-help">Результат не сохраняется, пока ты не нажмёшь «Сохранить NPC».</span></div>
+              <div id="npc-statblock-preview"></div>
+            </div>
+            <div class="wide button-row"><button class="btn primary" type="button" data-action="save-npc">Сохранить NPC</button><button class="btn ghost" type="reset">Очистить форму</button></div>
           </form>`)}
         </div>
-        <div class="col-8">${panel(`Персонажи мира · ${state.npcs.length}`, chat.campaign_id ? 'NPC кампании и текущей сцены' : 'NPC текущей сцены', state.npcs.length ? `<div class="list">${state.npcs.map(npc => `<div class="list-item"><div class="list-item-head"><div><strong>${esc(npc.name)}</strong><div class="panel-subtitle">${esc(npc.role || 'Без указанной роли')}</div></div><div class="button-row"><button class="btn small" data-action="edit-npc" data-id="${esc(npc.id)}">Изменить</button><button class="btn small danger" data-action="delete-npc" data-id="${esc(npc.id)}">Удалить</button></div></div><p>${esc(npc.motivation || npc.description || 'Описание пока не заполнено.')}</p><p><span class="muted">Цели:</span> ${esc(npc.goals || 'не указаны')}<br><span class="muted">Секреты:</span> ${esc(npc.secrets || 'не указаны')}</p></div>`).join('')}</div>` : empty('NPC ещё не добавлены', 'Создай первого персонажа мира в форме слева.'))}
+        <div class="col-8">${panel(`Персонажи мира · ${state.npcs.length}`, chat.campaign_id ? 'NPC кампании и текущей сцены' : 'NPC текущей сцены', state.npcs.length ? `<div class="list">${state.npcs.map(npc => `<div class="list-item"><div class="list-item-head"><div><strong>${esc(npc.name)}</strong><div class="panel-subtitle">${esc(npc.role || 'Без указанной роли')}</div></div><div class="button-row"><button class="btn small" data-action="edit-npc" data-id="${esc(npc.id)}">Изменить</button><button class="btn small danger" data-action="delete-npc" data-id="${esc(npc.id)}">Удалить</button></div></div><p>${esc(npc.motivation || npc.description || 'Описание пока не заполнено.')}</p><p><span class="muted">Цели:</span> ${esc(npc.goals || 'не указаны')}<br><span class="muted">Секреты:</span> ${esc(npc.secrets || 'не указаны')}</p>${npc.statblock?.challenge_rating ? '<details class="npc-statblock-details"><summary>Боевой профиль · CR ' + esc(npc.statblock.challenge_rating) + '</summary>' + npcStatblockMarkup(npc.statblock) + '</details>' : '<div class="field-help">Боевой статблок пока не добавлен.</div>'}</div>`).join('')}</div>` : empty('NPC ещё не добавлены', 'Создай первого персонажа мира в форме слева.'))}
         </div>
       </div>`;
   }
@@ -562,9 +631,41 @@
         };
         await api(`/api/advanced/characters/${state.sheetCharacterId}/sheet`, { method: 'PUT', body: JSON.stringify({ sheet }) }); notify('Лист персонажа сохранён.'); await refreshAll('characters');
       }
+      else if (action === 'save-npc') {
+        await saveNpcForm($('#npc-form'));
+      }
+      else if (action === 'generate-npc-statblock') {
+        const form = $('#npc-form');
+        const data = Object.fromEntries(new FormData(form).entries());
+        if (!String(data.name || '').trim()) throw new Error('Сначала укажи имя NPC.');
+        setBusy(button, true, 'Создаём статблок…');
+        const result = await api('/api/advanced/npcs/generate-statblock', {
+          method: 'POST',
+          body: JSON.stringify({
+            chat_id: state.chatId,
+            npc_id: data.id || null,
+            name: data.name,
+            role: data.role,
+            description: data.description,
+            motivation: data.motivation,
+            secrets: data.secrets,
+            goals: data.goals,
+            challenge_rating: data.challenge_rating,
+            ruleset_version: data.ruleset_version,
+            combat_role: data.combat_role,
+            creature_type: data.creature_type,
+            brief: data.brief
+          })
+        });
+        form.elements.statblock.value = JSON.stringify(result.statblock);
+        $('#npc-statblock-preview').innerHTML = npcStatblockMarkup(result.statblock);
+        notify('Статблок проверен. Просмотри его и сохрани NPC отдельно.');
+      }
       else if (action === 'edit-npc') {
         const npc = state.npcs.find(item => item.id === id); if (!npc) return;
         const form = $('#npc-form'); Object.entries(npc).forEach(([key, value]) => { const field = form.elements[key]; if (field) field.value = Array.isArray(value) ? value.join('\n') : typeof value === 'object' && value !== null ? pretty(value) : (value ?? ''); });
+        form.elements.statblock.value = npc.statblock ? JSON.stringify(npc.statblock) : '';
+        $('#npc-statblock-preview').innerHTML = npcStatblockMarkup(npc.statblock);
         form.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
       else if (action === 'delete-npc') { if (!confirm('Удалить NPC? Связанные сведения о нём будут удалены.')) return; await api(`/api/advanced/npcs/${id}`, { method: 'DELETE' }); notify('NPC удалён.'); await refreshAll('npcs'); }
@@ -611,11 +712,7 @@
         await api(path, { method: 'PUT', body: JSON.stringify({ values: { [key]: value } }) }); notify('Запись состояния сохранена.'); await renderState();
       }
       else if (form.id === 'npc-form') {
-        const data = new FormData(form); const payload = Object.fromEntries(data.entries());
-        payload.campaign_id = campaignId() || null; payload.chat_id = campaignId() ? null : state.chatId;
-        payload.knowledge = String(payload.knowledge || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
-        try { payload.relationships = payload.relationships ? JSON.parse(payload.relationships) : {}; } catch { throw new Error('Отношения должны быть корректным JSON-объектом.'); }
-        await api('/api/advanced/npcs', { method: 'POST', body: JSON.stringify(payload) }); notify('NPC сохранён.'); form.reset(); await refreshAll('npcs');
+        await saveNpcForm(form);
       }
       else if (form.id === 'encounter-form') {
         const data = new FormData(form); const title = data.get('title'); await api(`/api/advanced/scenes/${state.chatId}/encounters`, { method: 'POST', body: JSON.stringify({ title }) }); notify('Столкновение создано.'); await refreshAll('encounter');
@@ -681,6 +778,21 @@
   });
 
   root.addEventListener('change', async (event) => {
+    if (event.target.name === 'entity' && event.target.closest('#encounter-member-form')) {
+      const form = event.target.closest('form');
+      const npc = state.data.npcs?.find(item => item.id === event.target.value);
+      if (npc) {
+        form.elements.name.value = npc.name || '';
+        form.elements.kind.value = 'npc';
+        const statblock = npc.statblock || {};
+        if (statblock.hit_points) {
+          form.elements.hp_current.value = statblock.hit_points;
+          form.elements.hp_max.value = statblock.hit_points;
+        }
+        if (statblock.armor_class) form.elements.armor_class.value = statblock.armor_class;
+        if (statblock.initiative !== undefined) form.elements.initiative.value = statblock.initiative;
+      }
+    }
     if (event.target.id === 'sheet-character') {
       try { await loadCharacterSheet(event.target.value); await renderCharacters(); } catch (error) { notify(error.message, true); }
     }
