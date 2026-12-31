@@ -1,7 +1,5 @@
 # Ember RPG
 
-Локальное приложение для AI-ролеплея и настольных RPG. Создавай персонажей и сцены, веди кампании, настраивай модели и сохраняй историю в одном месте.
-
 **Локальное приложение для AI-ролеплея и настольных RPG.** Создавай персонажей, строй миры и веди кампании с моделями, которые выбираешь сам.
 
 [![Latest release](https://img.shields.io/github/v/release/Pcuxxx/emberRPG?label=release)](https://github.com/Pcuxxx/emberRPG/releases/latest)
