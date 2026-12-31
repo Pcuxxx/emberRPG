@@ -8,6 +8,10 @@
 - [cavecomputing/littlebear](https://github.com/cavecomputing/littlebear) — публичный проект ролевых preset-промтов для нескольких API-форматов.
 
 ## D&D и AI Dungeon Master
+- [D&D Beyond — Playing the Game (2024)](https://www.dndbeyond.com/sources/dnd/br-2024/playing-the-game) — игровой цикл, три столпа, исследование, социальная игра и бой.
+- [D&D Beyond — The Basics (2024)](https://www.dndbeyond.com/sources/dnd/br-2024/the-basics) — роль ведущего и подготовка сессии.
+- [D&D Beyond — DM's Toolbox (2024)](https://www.dndbeyond.com/sources/dnd/br-2024/dms-toolbox) — практическое ведение сцен и сражений.
+- [D&D Basic Rules (2014)](https://www.dndbeyond.com/sources/dnd/basic-rules-2014) — отдельная редакция правил 2014 года.
 - [KirbyPatrick/dnd-dm-game](https://github.com/KirbyPatrick/dnd-dm-game) — пример AI Dungeon Master с протоколом синхронизации игрового состояния.
 - [Context Injection RNG for DnD](https://github.com/MultihogAurelius/Context-Injection-RNG-for-DnD) — пример отделения бросков и контекста.
 
