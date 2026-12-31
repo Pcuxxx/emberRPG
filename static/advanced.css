@@ -429,3 +429,35 @@ html,body { background:#141815; }
   .ability-generation-reasons { grid-template-columns:1fr; }
   .ability-generation-title { align-items:flex-start; flex-direction:column; }
 }
+
+
+/* Ember 0.9.6 — D&D NPC monster statblocks */
+.npc-generator { display:grid; gap:11px; padding:12px; border:1px solid #3c493d; border-radius:7px; background:#151d17; }
+.npc-generator-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:7px; }
+.npc-generator-heading strong { color:#e7c7a5; font-size:12px; }
+.npc-generator-heading span { color:var(--quiet); font-size:9px; }
+.npc-statblock { display:grid; gap:10px; margin-top:10px; padding:12px; border:1px solid #465448; border-radius:7px; background:linear-gradient(145deg,rgba(145,180,154,.045),transparent 58%),#19211b; min-width:0; }
+.npc-statblock-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; color:#e8c9a7; font-size:10px; }
+.npc-statblock-heading span { color:var(--muted); font-size:9px; }
+.npc-statblock-core { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; }
+.npc-statblock-core > div { display:grid; gap:3px; padding:9px; border:1px solid var(--line-soft); border-radius:5px; background:rgba(9,14,10,.2); }
+.npc-statblock-core small,.npc-statblock-core span { color:var(--quiet); font-size:9px; }
+.npc-statblock-core b { color:var(--text); font-size:17px; }
+.npc-statblock-abilities { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:5px; }
+.npc-statblock-abilities > div { display:grid; justify-items:center; gap:3px; padding:7px 2px; border:1px solid var(--line-soft); border-radius:5px; }
+.npc-statblock-abilities b { color:var(--muted); font-size:8px; }
+.npc-statblock-abilities strong { font-size:13px; }
+.npc-statblock-abilities small { color:#d5b48d; font-size:9px; }
+.npc-statblock-meta { margin:0; color:var(--muted); font-size:9px; line-height:1.55; overflow-wrap:anywhere; }
+.npc-statblock-section { display:grid; gap:5px; }
+.npc-statblock-section h4 { margin:0; color:#e3c39f; font-size:10px; }
+.npc-statblock-section p,.npc-statblock-section ul { margin:0; padding:0; color:var(--muted); font-size:9px; line-height:1.55; }
+.npc-statblock-section ul { padding-left:16px; }
+.npc-statblock-section li + li { margin-top:4px; }
+.npc-statblock-warning { margin:0; color:#c6a978; font-size:9px; line-height:1.5; }
+.npc-statblock-details { margin-top:10px; }
+.npc-statblock-details > summary { color:#d6bd9e; font-size:10px; cursor:pointer; }
+@media (max-width:560px) {
+  .npc-statblock-core { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .npc-statblock-heading { align-items:flex-start; flex-direction:column; }
+}
