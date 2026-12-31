@@ -66,6 +66,60 @@ class AdvancedFeatureTests(unittest.TestCase):
         self.assertIn("open", context)
         self.assertEqual(self.client.get(f"/api/advanced/scenes/{chat_id}/state").json()[0]["value"], "open")
 
+    def test_active_dnd_encounter_is_injected_with_authoritative_turn_order(self):
+        chat = self.client.post("/api/chats", json={
+            "mode": "dnd", "character_id": self.character["id"], "campaign_id": self.campaign["id"],
+            "title": "Сражение у моста",
+        }).json()
+        encounter = self.client.post(
+            f"/api/advanced/scenes/{chat['id']}/encounters", json={"title": "Стража моста"}
+        ).json()
+        first = self.client.post(
+            f"/api/advanced/encounters/{encounter['id']}/members",
+            json={
+                "kind": "character", "character_id": self.character["id"], "name": "Лира",
+                "initiative": 17, "hp_current": 21, "hp_max": 24, "armor_class": 16,
+            },
+        )
+        self.assertEqual(first.status_code, 200, first.text)
+        second = self.client.post(
+            f"/api/advanced/encounters/{encounter['id']}/members",
+            json={
+                "kind": "enemy", "name": "Орк-ветеран", "initiative": 11,
+                "hp_current": 15, "hp_max": 30, "armor_class": 13,
+                "conditions": [{"name": "Испуган", "duration": 1}],
+            },
+        )
+        self.assertEqual(second.status_code, 200, second.text)
+        self.client.patch(
+            f"/api/advanced/encounters/{encounter['id']}",
+            json={"status": "active", "round_number": 2, "current_index": 1},
+        )
+        context = advanced_features.build_advanced_context(chat["id"], "орк атакует")
+        self.assertIn("D&D ENCOUNTER TRACKER — AUTHORITATIVE DATA", context)
+        self.assertIn('"status": "active"', context)
+        self.assertIn('"round": 2', context)
+        self.assertIn('"name": "Орк-ветеран"', context)
+        self.assertIn('"is_current_turn": true', context)
+        self.assertIn('"hp": {"current": 15, "maximum": 30}', context)
+        self.assertIn('"armor_class": 13', context)
+        self.assertIn("Испуган", context)
+        self.assertIn('"positions_and_distances"', context)
+
+    def test_setup_encounter_is_not_mistaken_for_active_combat(self):
+        chat = self.client.post("/api/chats", json={
+            "mode": "dnd", "character_id": self.character["id"], "campaign_id": self.campaign["id"],
+            "title": "Подготовка боя",
+        }).json()
+        self.client.post(
+            f"/api/advanced/scenes/{chat['id']}/encounters", json={"title": "Подготовка"}
+        )
+        context = advanced_features.build_advanced_context(chat["id"], "проверка")
+        self.assertIn("D&D ENCOUNTER TRACKER — AUTHORITATIVE DATA", context)
+        self.assertIn('"status": "setup"', context)
+        self.assertIn('"current_turn": null', context)
+        self.assertNotIn('"is_current_turn": true', context)
+
     def test_character_sheet_bounds_and_derived_modifiers(self):
         character_id = self.character["id"]
         payload = {"sheet": {"level": 4, "abilities": {"str": 16, "dex": 12, "con": 14, "int": 8, "wis": 10, "cha": 10}, "hp": {"current": 18, "maximum": 22}}}

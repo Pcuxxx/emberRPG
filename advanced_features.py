@@ -1781,6 +1781,63 @@ def build_advanced_context(chat_id: str, current_message: str = "", max_chars: i
         npc_rows = _many(conn, "SELECT id,name,role,description,motivation,secrets,goals,memories,knowledge_json,relationships_json,statblock_json FROM campaign_npcs WHERE campaign_id=? OR chat_id=? ORDER BY name LIMIT 20", (chat.get("campaign_id"), chat_id))
         for npc in npc_rows:
             scope_ids.append(("npc", npc["id"]))
+        if str(chat.get("mode") or "") == "dnd":
+            encounter = _one(
+                conn,
+                "SELECT * FROM encounters WHERE chat_id=? AND status IN ('active','setup') "
+                "ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END,updated_at DESC LIMIT 1",
+                (chat_id,),
+            )
+            if encounter:
+                member_rows = _many(
+                    conn,
+                    "SELECT id,kind,character_id,npc_id,name,initiative,hp_current,hp_max,armor_class,conditions_json,turn_order "
+                    "FROM encounter_members WHERE encounter_id=? ORDER BY turn_order ASC LIMIT 40",
+                    (encounter["id"],),
+                )
+                current_index = (
+                    max(0, min(int(encounter.get("current_index") or 0), len(member_rows) - 1))
+                    if member_rows else None
+                )
+                roster = []
+                for index, member in enumerate(member_rows):
+                    conditions = _json(member.get("conditions_json"), [])
+                    roster.append({
+                        "id": str(member.get("id") or "")[:64],
+                        "kind": str(member.get("kind") or "enemy"),
+                        "name": str(member.get("name") or "")[:100],
+                        "initiative": int(member.get("initiative") or 0),
+                        "hp": {
+                            "current": int(member.get("hp_current") or 0),
+                            "maximum": int(member.get("hp_max") or 0),
+                        },
+                        "armor_class": int(member.get("armor_class") or 0),
+                        "conditions": conditions[:12] if isinstance(conditions, list) else [],
+                        "turn_order": int(member.get("turn_order") or index),
+                        "is_current_turn": bool(encounter.get("status") == "active" and current_index == index),
+                    })
+                current_member = (
+                    roster[current_index]
+                    if current_index is not None and encounter.get("status") == "active"
+                    else None
+                )
+                encounter_payload = {
+                    "source": "Ember encounter tracker",
+                    "status": str(encounter.get("status") or "setup"),
+                    "title": str(encounter.get("title") or "Столкновение")[:120],
+                    "round": int(encounter.get("round_number") or 1),
+                    "current_turn_index": current_index if encounter.get("status") == "active" else None,
+                    "current_turn": current_member,
+                    "initiative_order": roster,
+                    "positions_and_distances": (
+                        "Не хранятся в трекере. Используй только подтверждённые сведения из сцены; "
+                        "не придумывай координаты или дальность."
+                    ),
+                }
+                sections.append(
+                    "[D&D ENCOUNTER TRACKER — AUTHORITATIVE DATA]\n"
+                    + json.dumps(encounter_payload, ensure_ascii=False)[:6500]
+                )
         for scope_type, scope_id in scope_ids:
             rows = _many(conn, "SELECT state_key,value_json,notes FROM scoped_state WHERE scope_type=? AND scope_id=? ORDER BY state_key LIMIT 80", (scope_type, scope_id))
             if rows:
