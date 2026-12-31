@@ -706,8 +706,13 @@ class BrowserSmokeTests(unittest.TestCase):
             page.locator("#npc-statblock-preview").get_by_text("Spear").wait_for()
             self.assertTrue(form.locator('input[name="statblock"]').input_value())
 
-            form.locator('button[type="submit"]').click()
-            page.locator(".toast").filter(has_text="NPC и его боевой профиль сохранены").wait_for()
+            with page.expect_response(
+                lambda response: response.url.endswith("/api/advanced/npcs")
+                and response.request.method == "POST"
+            ) as save_response:
+                form.locator('button[type="submit"]').click()
+            save_result = save_response.value
+            self.assertEqual(save_result.status, 200, save_result.text())
             saved = page.evaluate("""async (chatId) =>
                 fetch('/api/advanced/scenes/' + chatId + '/npcs').then(r => r.json())""", created["chat"]["id"])
             npc = next(item for item in saved if item["name"] == "Городской страж")
